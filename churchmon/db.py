@@ -81,6 +81,8 @@ _STARTER_GROUPS = [
      "Backups are not running.", "Ask your technical contact to check the backup job."),
     ("Servers", "The servers are working.", "Some servers are slow or partly working.",
      "A server is not available.", "Ask your technical contact to check the server."),
+    ("Containers", "The containers are running.", "Some containers are slow or partly working.",
+     "A container is not running.", "Ask your technical contact to check the containers."),
 ]
 
 
@@ -108,12 +110,15 @@ def connect(path: str, init: bool = True) -> sqlite3.Connection:
 
 
 def seed_groups(conn: sqlite3.Connection) -> None:
-    """Insert the generic starter groups if the groups table is empty."""
-    if conn.execute("SELECT COUNT(*) FROM groups").fetchone()[0]:
-        return
-    conn.executemany(
-        "INSERT INTO groups(name, ok_text, warn_text, bad_text, fix_text, ord) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        [(*g, i) for i, g in enumerate(_STARTER_GROUPS)],
-    )
+    """Insert the generic starter groups if the groups table is empty. Existing databases get
+    the "Containers" group added once (a flag keeps a deliberately deleted group deleted)."""
+    sql = ("INSERT INTO groups(name, ok_text, warn_text, bad_text, fix_text, ord) "
+           "VALUES (?, ?, ?, ?, ?, ?)")
+    if not conn.execute("SELECT COUNT(*) FROM groups").fetchone()[0]:
+        conn.executemany(sql, [(*g, i) for i, g in enumerate(_STARTER_GROUPS)])
+    elif not conn.execute("SELECT 1 FROM settings WHERE key = 'containers_group_seeded'").fetchone():
+        if not conn.execute("SELECT 1 FROM groups WHERE name = 'Containers'").fetchone():
+            nxt = conn.execute("SELECT COALESCE(MAX(ord), -1) + 1 FROM groups").fetchone()[0]
+            conn.execute(sql, (*_STARTER_GROUPS[-1], nxt))
+    conn.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('containers_group_seeded', '1')")
     conn.commit()

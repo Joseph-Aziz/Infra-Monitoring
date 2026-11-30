@@ -237,7 +237,7 @@ def test_restart_list_failure_and_bad_targets(admin, conn, server, monkeypatch):
 
 def test_groups_get_put(admin, conn, server):
     g = admin.get("/api/groups").json()
-    assert len(g) == 7
+    assert len(g) == 8
     web = next(x for x in g if x["name"] == "Website")
     web["name"] = "Public site"
     web["ok_text"] = "All good."

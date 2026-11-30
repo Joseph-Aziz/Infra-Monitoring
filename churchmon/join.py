@@ -17,6 +17,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
+from churchmon.classify import suggest_group
 from churchmon.auth import get_conn, require_admin_csrf
 from churchmon.checks import NAME_RE, ssh_ctl
 
@@ -249,8 +250,9 @@ def _upsert_services(conn, sid: int, rep: ReportIn) -> None:
         if row:
             conn.execute("UPDATE services SET target = ? WHERE id = ?", (s.target, row["id"]))
         else:
-            conn.execute("INSERT INTO services(server_id, name, kind, target, monitored) VALUES (?, ?, ?, ?, 0)",
-                         (sid, s.name, s.kind, s.target))
+            conn.execute("INSERT INTO services(server_id, name, grp, kind, target, monitored) "
+                         "VALUES (?, ?, ?, ?, ?, 0)",
+                         (sid, s.name, suggest_group(conn, s.kind, s.name, None), s.kind, s.target))
     conn.execute("UPDATE services SET host = ? WHERE server_id = ? AND kind = 'tcp' AND name LIKE 'port-%'",
                  (rep.ip, sid))
     for port in dict.fromkeys(rep.ports):
@@ -258,8 +260,9 @@ def _upsert_services(conn, sid: int, rep: ReportIn) -> None:
                            (sid, port)).fetchone()
         if not row:
             conn.execute(
-                "INSERT INTO services(server_id, name, kind, host, port, monitored) VALUES (?, ?, 'tcp', ?, ?, 0)",
-                (sid, f"port-{port}", rep.ip, port))
+                "INSERT INTO services(server_id, name, grp, kind, host, port, monitored) "
+                "VALUES (?, ?, ?, 'tcp', ?, ?, 0)",
+                (sid, f"port-{port}", suggest_group(conn, "tcp", f"port-{port}", port), rep.ip, port))
 
 
 # ---- routes --------------------------------------------------------------
