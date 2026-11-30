@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Forced command for the "churchmon" user on each monitored host.
+# Install as /usr/local/bin/churchmon-ctl (root:root, mode 755).
+# The dashboard's SSH key runs only this script, never a shell.
+# SSH_ORIGINAL_COMMAND must be exactly: status <name> | restart <name> | list
+# Kinds: systemd, docker. The units file is the only authority on what may be
+# checked or restarted; restart needs a trailing "restart" flag on the line.
+# Exit codes: 2 usage, 3 unknown service, 4 bad config, 5 not allowed.
+set -euo pipefail
+
+CONF="${CHURCHMON_UNITS:-/etc/churchmon/units}"   # <name> <systemd|docker> <target> [restart]
+
+usage() {
+  echo "usage: status <name> | restart <name> | list" >&2
+  exit 2
+}
+
+action="" name="" extra=""
+read -r action name extra <<<"${SSH_ORIGINAL_COMMAND:-}" || true
+
+if [[ "$action" == "list" ]]; then
+  [[ -z "$name" ]] || usage
+  [[ -r "$CONF" ]] || { echo "bad config" >&2; exit 4; }
+  cat -- "$CONF"
+  exit 0
+fi
+
+[[ "$action" =~ ^(status|restart)$ ]] || usage
+[[ -n "$name" && -z "$extra" && "$name" =~ ^[A-Za-z0-9_.-]+$ ]] || usage
+
+[[ -r "$CONF" ]] || { echo "bad config" >&2; exit 4; }
+
+line=$(awk -v n="$name" '$1 == n { print $2 " " $3 " " $4; exit }' "$CONF")
+if [[ -z "$line" ]]; then
+  echo "unknown service" >&2
+  exit 3
+fi
+kind="" target="" flag=""
+read -r kind target flag <<<"$line" || true
+
+# Target comes from a root-owned file, but validate anyway: no option injection.
+if [[ ! "$target" =~ ^[A-Za-z0-9_.@][A-Za-z0-9_.@-]*$ ]]; then
+  echo "bad config" >&2
+  exit 4
+fi
+if [[ -n "$flag" && "$flag" != "restart" ]]; then
+  echo "bad config" >&2
+  exit 4
+fi
+
+if [[ "$action" == "restart" && "$flag" != "restart" ]]; then
+  echo "restart not allowed for this service" >&2
+  exit 5
+fi
+
+case "$action:$kind" in
+  status:systemd)  systemctl is-active -- "$target" ;;
+  status:docker)   sudo -n docker inspect -f '{{.State.Running}}' -- "$target" ;;
+  restart:systemd) sudo -n systemctl restart -- "$target" && echo restarted ;;
+  restart:docker)  sudo -n docker restart -- "$target" >/dev/null && echo restarted ;;
+  *)               echo "bad config" >&2; exit 4 ;;
+esac
