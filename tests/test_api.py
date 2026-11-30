@@ -282,3 +282,17 @@ def test_put_groups_partial_and_audited(admin, conn):
     row = conn.execute("SELECT name, ok_text FROM groups WHERE id=?", (g[0]["id"],)).fetchone()
     assert tuple(row) == ("Renamed", before)
     assert conn.execute("SELECT action FROM audit WHERE action='update_groups'").fetchone()
+
+
+def test_forwarded_proto_cannot_fake_https(app):
+    plain = TestClient(app, base_url="http://testserver", headers={"X-Forwarded-Proto": "https", "X-CSRF": "a"})
+    plain.cookies.set("cm_csrf", "a")
+    assert plain.post("/api/login", json={"password": "x"}).status_code == 404
+    assert plain.get("/join/abcdefghijklmnopqrstuvwx/script").status_code == 404
+
+
+def test_uvicorn_configs_ignore_proxy_headers(app, tmp_path):
+    https, http = appmod.make_configs(app, tmp_path)
+    assert https.proxy_headers is False and http.proxy_headers is False
+    assert https.ssl_certfile and not http.ssl_certfile
+    assert (https.port, http.port) == (8443, 8080)

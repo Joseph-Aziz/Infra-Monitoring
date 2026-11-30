@@ -80,13 +80,22 @@ def create_app(data_dir: Path, poll: bool = True) -> FastAPI:
     return app
 
 
+def make_configs(app: FastAPI, data_dir: Path):
+    """(https, http) uvicorn configs. proxy_headers is off so the scheme the middleware sees
+    comes from the listener itself (TLS or not) and cannot be set by X-Forwarded-Proto."""
+    import uvicorn
+    tls = Path(data_dir) / "tls"
+    https = uvicorn.Config(app, host="0.0.0.0", port=8443, log_level="info", proxy_headers=False,
+                           ssl_certfile=str(tls / "cert.pem"), ssl_keyfile=str(tls / "key.pem"))
+    http = uvicorn.Config(app, host="0.0.0.0", port=8080, log_level="info", proxy_headers=False,
+                          lifespan="off")  # only the HTTPS server runs the poller
+    return https, http
+
+
 async def _serve(app: FastAPI, data_dir: Path) -> None:
     import uvicorn
-    tls = data_dir / "tls"
-    https = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=8443, log_level="info",
-                                          ssl_certfile=str(tls / "cert.pem"), ssl_keyfile=str(tls / "key.pem")))
-    http = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=8080, log_level="info",
-                                         lifespan="off"))  # only the HTTPS server runs the poller
+    https_cfg, http_cfg = make_configs(app, data_dir)
+    https, http = uvicorn.Server(https_cfg), uvicorn.Server(http_cfg)
     tasks = [asyncio.create_task(https.serve()), asyncio.create_task(http.serve())]
     done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
     for srv in (https, http):  # one stopped or failed: stop the other cleanly
