@@ -1,0 +1,76 @@
+import re
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from churchmon import app as appmod, auth, checks
+
+UI = Path(appmod.__file__).parent / "ui"
+BANNED = ["uaecoptics", "shababdb", "192.168.", "stantony", "WhatsApp"]
+
+
+@pytest.fixture
+def app(tmp_path, monkeypatch):
+    auth.reset_rate_limits()
+    monkeypatch.setattr(checks, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(appmod.bootstrap, "ensure_tls", lambda d: "ab" * 32)
+    monkeypatch.setattr(appmod.bootstrap, "ensure_ssh_key", lambda d: "ssh-ed25519 AAAA x")
+    return appmod.create_app(tmp_path, poll=False)
+
+
+@pytest.mark.parametrize("scheme", ["https", "http"])
+def test_ui_served_and_no_church_strings(app, scheme):
+    c = TestClient(app, base_url=f"{scheme}://testserver")
+    r = c.get("/")
+    assert r.status_code == 200 and "text/html" in r.headers["content-type"]
+    assert "<html" in r.text
+    for path in ("/static/i18n.js", "/static/app.js"):
+        assert c.get(path).status_code == 200
+    for f in UI.iterdir():
+        text = f.read_text(encoding="utf-8")
+        for bad in BANNED:
+            assert bad.lower() not in text.lower(), (f.name, bad)
+
+
+def test_static_traversal_blocked(app):
+    c = TestClient(app, base_url="https://testserver")
+    for p in ("/static/../app.py", "/static/%2e%2e/app.py", "/static/..%2fapp.py"):
+        assert c.get(p).status_code in (400, 404)
+
+
+def test_http_listener_allowlist_with_ui(app):
+    c = TestClient(app, base_url="http://testserver")
+    assert c.get("/static/app.js").status_code == 200
+    assert c.head("/").status_code == 200
+    assert c.post("/static/app.js").status_code == 404
+    assert c.get("/api/csrf").status_code == 404
+    assert c.get("/api/groups").status_code == 404
+
+
+def _dict_keys(name):
+    src = (UI / "i18n.js").read_text(encoding="utf-8")
+    m = re.search(rf"\b{name}\s*:\s*\{{(.*?)\n  \}}", src, re.S)
+    assert m, name
+    return set(re.findall(r"^\s*([A-Za-z0-9_]+)\s*:", m.group(1), re.M))
+
+
+def test_i18n_keys_match():
+    ar, en = _dict_keys("ar"), _dict_keys("en")
+    assert en and ar == en, (ar ^ en)
+
+
+def test_every_used_key_exists():
+    en = _dict_keys("en")
+    used = set(re.findall(r"""\bt\(\s*['"]([A-Za-z0-9_]+)['"]""", (UI / "app.js").read_text(encoding="utf-8")))
+    used |= set(re.findall(r'data-i18n="([A-Za-z0-9_]+)"', (UI / "index.html").read_text(encoding="utf-8")))
+    assert used - en == set()
+
+
+def test_no_innerhtml_and_buttons_typed():
+    js = (UI / "app.js").read_text(encoding="utf-8")
+    assert "innerHTML" not in js and "insertAdjacentHTML" not in js
+    html = (UI / "index.html").read_text(encoding="utf-8")
+    for tag in re.findall(r"<button\b[^>]*>", html):
+        assert 'type="button"' in tag, tag
+    assert "innerHTML" not in html

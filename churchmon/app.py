@@ -6,7 +6,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from churchmon import api, auth, bootstrap, checks, db, join, poller
 
@@ -15,6 +16,7 @@ POLL_INTERVAL = 60
 
 HTTP_PATHS = {"/", "/health", "/api/health", "/api/status"}
 HTTP_PREFIXES = ("/static/",)
+UI_DIR = Path(__file__).parent / "ui"
 
 
 def _http_allowed(request: Request) -> bool:
@@ -73,6 +75,12 @@ def create_app(data_dir: Path, poll: bool = True) -> FastAPI:
         return {"ok": True}
 
     app.add_api_route("/api/health", health, methods=["GET"])
+
+    @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+    def index():
+        return FileResponse(UI_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+
+    app.mount("/static", StaticFiles(directory=UI_DIR, html=False), name="static")
 
     app.include_router(auth.router)
     app.include_router(join.router)
