@@ -37,6 +37,9 @@ openssl s_client -connect "$host:$port" -servername "$host" </dev/null 2>/dev/nu
   | openssl x509 -outform PEM >"$TMP/dash.pem" 2>/dev/null || die "cannot reach the dashboard"
 seen=$(openssl x509 -in "$TMP/dash.pem" -outform DER | sha256sum | cut -d' ' -f1)
 [ "$seen" = "$CERT_SHA256" ] || die "dashboard certificate does not match; stopping"
+# pin the public key of the verified certificate; the cert's names need not match the address used
+SPKI=$(openssl x509 -in "$TMP/dash.pem" -pubkey -noout | openssl pkey -pubin -outform DER   | openssl dgst -sha256 -binary | base64)
+[ -n "$SPKI" ] || die "cannot compute the dashboard key pin"
 
 # --- 2. user, wrapper, units file
 if ! id "$USER_NAME" >/dev/null 2>&1; then
@@ -103,7 +106,8 @@ done <"$TMP/found"
 install -m 644 -o root -g root "$TMP/units" "$CONF_DIR/units"
 
 # --- 5. report to the dashboard
-ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") { print $(i+1); exit }}')
+[ -n "$ip" ] || ip=$(hostname -I 2>/dev/null | awk '{print $1}')
 [ -n "$ip" ] || die "cannot work out this server's address"
 hostname_clean=$(hostname | tr -cd 'A-Za-z0-9_.-' | cut -c1-60)
 [ -n "$hostname_clean" ] || hostname_clean=server
@@ -120,7 +124,7 @@ host_key=$(awk '{print $1 " " $2}' /etc/ssh/ssh_host_ed25519_key.pub)
   printf '],"ports":[%s]}' "$ports"
 } >"$TMP/report.json"
 
-curl -fsS --cacert "$TMP/dash.pem" -H 'Content-Type: application/json' \
+curl -fsS -k --pinnedpubkey "sha256//$SPKI" -H 'Content-Type: application/json' \
   --data-binary @"$TMP/report.json" "$BASE_URL/join/$CODE/report" >/dev/null \
   || die "the dashboard did not accept the report (the command may have expired)"
 

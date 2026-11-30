@@ -45,6 +45,7 @@ def test_http_listener_allowlist_with_ui(app):
     assert c.head("/").status_code == 200
     assert c.post("/static/app.js").status_code == 404
     assert c.get("/api/csrf").json()["setup_needed"] is True
+    assert c.get("/api/status").status_code == 404
     assert c.get("/api/audit").status_code == 404
     assert c.get("/api/groups").status_code == 404
 

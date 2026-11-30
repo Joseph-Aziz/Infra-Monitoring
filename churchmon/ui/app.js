@@ -260,7 +260,7 @@ function pageSetup(main) {
   sel.value = lang;
   const err = h("p", { class: "err" });
   main.replaceChildren(h("div", { class: "box" },
-    h("h2", { text: t("setupTitle") }), h("p", { text: t("setupIntro") }), httpNotice(),
+    h("h2", { text: t("setupTitle") }), h("p", { text: t("setupIntro") }),
     field("churchName", name), field("password", pw), h("p", { class: "muted", text: t("passwordHint") }),
     field("language", sel), err,
     h("button", { class: "btn", text: t("createAdmin"), onclick: async () => {
@@ -288,7 +288,7 @@ function pageLogin(main) {
   };
   pw.addEventListener("keydown", (ev) => { if (ev.key === "Enter") submit(); });
   main.replaceChildren(h("div", { class: "box" },
-    h("h2", { text: t("loginTitle") }), httpNotice(), field("password", pw), err,
+    h("h2", { text: t("loginTitle") }), field("password", pw), err,
     h("button", { class: "btn", text: t("login"), onclick: submit })));
 }
 

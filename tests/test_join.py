@@ -346,3 +346,71 @@ def test_concurrent_reports_one_winner(seeded, tmp_path):
     assert seeded.execute("SELECT COUNT(*) FROM servers").fetchone()[0] == 1
     assert seeded.execute("SELECT COUNT(*) FROM services").fetchone()[0] == 4
     assert seeded.execute("SELECT used FROM join_codes").fetchone()[0] == 1
+
+
+def _rendered_scripts(seeded):
+    seeded.execute("INSERT INTO servers(name) VALUES ('s')")
+    seeded.commit()
+    out = {}
+    for purpose, sid in (("join", None), ("allow_restart", 1)):
+        code = join.new_code(seeded, sid, purpose)
+        out[purpose] = join.render_script(seeded, code, BASE).decode()
+    return out
+
+
+def test_scripts_pin_public_key_not_cacert(seeded):
+    for name, text in _rendered_scripts(seeded).items():
+        assert "--cacert" not in text, name
+        assert 'SPKI=$(openssl x509 -in "$TMP/dash.pem" -pubkey -noout' in text.replace("\\n  ", "")
+        assert text.count("--pinnedpubkey") == text.count("curl -fsS"), name
+        assert '-k --pinnedpubkey "sha256//$SPKI"' in text
+        # the fingerprint check still comes first
+        assert text.index("certificate does not match") < text.index("SPKI=$(")
+
+
+@pytest.mark.skipif(not (shutil.which("curl") and shutil.which("openssl") and shutil.which("bash")),
+                    reason="curl, openssl or bash absent")
+def test_pinned_curl_against_live_tls_server(seeded, tmp_path):
+    import http.server
+    import ssl
+    import threading
+
+    key, crt = tmp_path / "k.pem", tmp_path / "c.pem"
+    r = subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(key),
+                        "-out", str(crt), "-days", "2", "-subj", "/CN=not-the-address.invalid",
+                        "-addext", "subjectAltName=DNS:not-the-address.invalid"],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        pytest.skip("openssl cannot generate a test certificate")
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)  # reached by 127.0.0.1: not in the SAN
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(str(crt), str(key))
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        text = _rendered_scripts(seeded)["join"]
+        spki_block = re.search(r'^SPKI=\$\(.*?\)\n', text, re.S | re.M).group(0)
+        curl_flags = re.search(r'curl (-fsS) (-k --pinnedpubkey "sha256//\$SPKI")', text)
+        assert curl_flags
+        url = f"https://127.0.0.1:{srv.server_address[1]}/"
+        # run the script's own SPKI lines, then its own curl flags
+        body = (f'TMP={tmp_path.as_posix()}\ncp {crt.as_posix()} "$TMP/dash.pem"\n{spki_block}'
+                f'curl {curl_flags.group(1)} --max-time 10 {curl_flags.group(2)} {url}\n')
+        good = subprocess.run(["bash", "-c", body], capture_output=True, text=True)
+        assert good.returncode == 0 and good.stdout == "ok", good.stderr
+        bad = subprocess.run(["bash", "-c", body.replace('sha256//$SPKI', 'sha256//' + "A" * 43 + "=")],
+                             capture_output=True, text=True)
+        assert bad.returncode != 0 and bad.stdout == ""
+    finally:
+        srv.shutdown()

@@ -49,8 +49,11 @@ openssl s_client -connect "$host:$port" -servername "$host" </dev/null 2>/dev/nu
   | openssl x509 -outform PEM >"$TMP/dash.pem" 2>/dev/null || die "cannot reach the dashboard"
 seen=$(openssl x509 -in "$TMP/dash.pem" -outform DER | sha256sum | cut -d' ' -f1)
 [ "$seen" = "$CERT_SHA256" ] || die "dashboard certificate does not match; stopping"
+# pin the public key of the verified certificate; the cert's names need not match the address used
+SPKI=$(openssl x509 -in "$TMP/dash.pem" -pubkey -noout | openssl pkey -pubin -outform DER   | openssl dgst -sha256 -binary | base64)
+[ -n "$SPKI" ] || die "cannot compute the dashboard key pin"
 
-curl -fsS --cacert "$TMP/dash.pem" "$BASE_URL/join/$CODE/names" >"$TMP/names" \
+curl -fsS -k --pinnedpubkey "sha256//$SPKI" "$BASE_URL/join/$CODE/names" >"$TMP/names" \
   || die "the dashboard did not accept this command (it may have expired)"
 
 # each line is +name (allow restart) or -name (remove restart); anything else is ignored
@@ -68,7 +71,7 @@ rewrite_units "$TMP/changes" "$CONF" >"$TMP/units"
 [ -s "$TMP/units" ] || die "refusing to install an empty units file"
 install -m 644 -o root -g root "$TMP/units" "$CONF"
 
-curl -fsS --cacert "$TMP/dash.pem" -X POST "$BASE_URL/join/$CODE/done" >/dev/null \
+curl -fsS -k --pinnedpubkey "sha256//$SPKI" -X POST "$BASE_URL/join/$CODE/done" >/dev/null \
   || die "updated this server, but the dashboard did not confirm"
 
 echo "Done. Restart permissions updated."

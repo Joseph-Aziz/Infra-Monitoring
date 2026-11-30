@@ -42,7 +42,8 @@ cd "$DIR"
 docker compose pull
 docker compose up -d
 
-ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") { print $(i+1); exit }}')"
+[ -n "$ip" ] || ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
 echo
 echo "Church Monitor is starting."
 echo "Open https://${ip:-<this-machine-ip>}:8443 and complete the setup."

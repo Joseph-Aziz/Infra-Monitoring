@@ -273,7 +273,7 @@ def test_http_listener_scope(app, admin):
     assert plain.get("/join/abcdefghijklmnopqrstuvwx/script").status_code == 404
     assert plain.get("/health").status_code == 200
     assert plain.get("/api/health").status_code == 200
-    assert plain.get("/api/status").status_code == 200
+    assert plain.get("/api/status").status_code == 404
     assert plain.post("/api/login", json={"password": "x"}).status_code == 404
     assert plain.post("/api/setup", json={}).status_code == 404
     assert plain.get("/api/csrf").status_code == 200  # the page needs setup_needed before login

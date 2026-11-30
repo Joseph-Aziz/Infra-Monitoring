@@ -29,13 +29,19 @@ To run from a clone of this repository instead: `docker compose up -d --build`.
 | Port | Protocol | What it serves |
 |------|----------|----------------|
 | 8443 | HTTPS (self-signed, generated on first run) | The full dashboard, admin login and API |
-| 8080 | plain HTTP | Read-only status page and `/health` only. Admin, login and join routes return 404 |
+| 8080 | plain HTTP | Health checks (`/health`) and a notice pointing to 8443. Admin, login, status and join routes return 404 |
 
 ### Behind a reverse proxy
 
 Point the proxy upstream at the **https listener on 8443** (and allow it to accept the
-self-signed certificate, or skip upstream verification for that hop). Port 8080 is the read-only
-status/health listener only: proxying it will not give you the admin interface.
+self-signed certificate, or skip upstream verification for that hop). Port 8080 serves health checks and a notice
+pointing to 8443: proxying it will not give you the admin interface.
+
+### TLS certificate
+
+The TLS certificate is generated once, on first run, and stored in `data/tls/`. Removing
+`data/tls/*` makes a new one on the next start. That changes the certificate fingerprint, so every
+server you added must be joined again.
 
 ## Adding a server
 
