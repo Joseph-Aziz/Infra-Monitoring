@@ -5,7 +5,9 @@
 # SSH_ORIGINAL_COMMAND must be exactly: status <name> | restart <name> | list
 # Kinds: systemd, docker. The units file is the only authority on what may be
 # checked or restarted; restart needs a trailing "restart" flag on the line.
-# Exit codes: 2 usage, 3 unknown service, 4 bad config, 5 not allowed.
+# Exit codes: 0 ok, 1 tool failed, 2 usage, 3 unknown service, 4 bad config,
+# 5 not allowed. Tool exit codes are never passed through: status always exits 0
+# and prints the state; a failed restart prints "failed" and exits 1.
 set -euo pipefail
 
 CONF="${CHURCHMON_UNITS:-/etc/churchmon/units}"   # <name> <systemd|docker> <target> [restart]
@@ -15,6 +17,8 @@ usage() {
   exit 2
 }
 
+if [[ "${SSH_ORIGINAL_COMMAND:-}" == *$'
+'* ]]; then usage; fi
 action="" name="" extra=""
 read -r action name extra <<<"${SSH_ORIGINAL_COMMAND:-}" || true
 
@@ -30,7 +34,7 @@ fi
 
 [[ -r "$CONF" ]] || { echo "bad config" >&2; exit 4; }
 
-line=$(awk -v n="$name" '$1 == n { print $2 " " $3 " " $4; exit }' "$CONF")
+line=$(awk -v n="$name" '$1 "" == n "" { print $2 " " $3 " " $4; exit }' "$CONF")
 if [[ -z "$line" ]]; then
   echo "unknown service" >&2
   exit 3
@@ -54,9 +58,15 @@ if [[ "$action" == "restart" && "$flag" != "restart" ]]; then
 fi
 
 case "$action:$kind" in
-  status:systemd)  systemctl is-active -- "$target" ;;
-  status:docker)   sudo -n docker inspect -f '{{.State.Running}}' -- "$target" ;;
-  restart:systemd) sudo -n systemctl restart -- "$target" && echo restarted ;;
-  restart:docker)  sudo -n docker restart -- "$target" >/dev/null && echo restarted ;;
+  status:systemd)
+    out=$(systemctl is-active -- "$target" 2>/dev/null || true)
+    echo "${out:-inactive}" ;;
+  status:docker)
+    out=$(sudo -n docker inspect -f '{{.State.Running}}' -- "$target" 2>/dev/null || true)
+    [[ "$out" == "true" ]] && echo true || echo false ;;
+  restart:systemd)
+    if sudo -n systemctl restart -- "$target" >/dev/null 2>&1; then echo restarted; else echo failed; exit 1; fi ;;
+  restart:docker)
+    if sudo -n docker restart -- "$target" >/dev/null 2>&1; then echo restarted; else echo failed; exit 1; fi ;;
   *)               echo "bad config" >&2; exit 4 ;;
 esac

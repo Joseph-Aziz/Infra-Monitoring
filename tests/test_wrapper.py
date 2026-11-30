@@ -19,14 +19,17 @@ box docker my-box restart
 dro docker other_box
 bad1 systemd -oEvil restart
 bad2 weird thing
+1.0 systemd num.service restart
 """
 
 STUBS = {
     # systemctl is-active <unit> -> active; restart prints nothing
     "systemctl": 'echo "systemctl $*" >> "$STUB_LOG"\n'
-                 '[ "$1" = "is-active" ] && echo active\nexit 0\n',
+                 'if [ "$1" = "is-active" ]; then echo "${STUB_STATE:-active}"; exit "${STUB_IS_ACTIVE_RC:-0}"; fi\n'
+                 'exit "${STUB_RESTART_RC:-0}"\n',
     "docker": 'echo "docker $*" >> "$STUB_LOG"\n'
-              '[ "$1" = "inspect" ] && echo true\nexit 0\n',
+              'if [ "$1" = "inspect" ]; then [ -n "${STUB_INSPECT_FAIL:-}" ] && exit 1; echo true; exit 0; fi\n'
+              'exit "${STUB_RESTART_RC:-0}"\n',
     "sudo": 'echo "sudo $*" >> "$STUB_LOG"\n'
             '[ "$1" = "-n" ] && shift\nexec "$@"\n',
 }
@@ -116,3 +119,34 @@ def test_bad_config(env):
     assert run(env, "restart bad1")[0] == 4
     assert run(env, "status bad2")[0] == 4   # unknown kind
     assert calls(env) == []
+
+
+def with_env(env, **kw):
+    e, log = env
+    return ({**e, **kw}, log)
+
+
+def test_status_inactive_exit_zero(env):
+    e = with_env(env, STUB_STATE="inactive", STUB_IS_ACTIVE_RC="3")
+    assert run(e, "status web") == (0, "inactive", "")
+
+
+def test_status_docker_failure_is_false(env):
+    e = with_env(env, STUB_INSPECT_FAIL="1")
+    assert run(e, "status box") == (0, "false", "")
+
+
+def test_restart_tool_failure(env):
+    e = with_env(env, STUB_RESTART_RC="5")
+    assert run(e, "restart web") == (1, "failed", "")
+    assert run(e, "restart box") == (1, "failed", "")
+
+
+def test_numeric_name_is_string_compared(env):
+    assert run(env, "status 1")[0] == 3
+    assert run(env, "status 1.0")[0] == 0
+
+
+def test_rejects_newline(env):
+    assert run(env, "status web\nstatus ro")[0] == 2
+    assert run(env, "list\nx")[0] == 2
