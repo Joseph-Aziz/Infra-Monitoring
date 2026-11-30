@@ -1,4 +1,8 @@
-"""Admin password, signed session cookie, CSRF and login rate limiting."""
+"""Admin password, signed session cookie, CSRF and login rate limiting.
+
+RULE for Task 6+: every router with non-GET routes must use `require_admin_csrf`
+(admin session + CSRF double-submit) as a router/route dependency. Only the
+pre-login routes in this module's own router use `check_csrf` alone."""
 import hmac
 import secrets
 import sqlite3
@@ -8,7 +12,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from itsdangerous import BadSignature, URLSafeTimedSerializer
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 SESSION_COOKIE = "cm_session"
 CSRF_COOKIE = "cm_csrf"
@@ -36,6 +40,26 @@ def set_password(conn: sqlite3.Connection, pw: str) -> None:
         (_hasher.hash(pw),),
     )
     conn.commit()
+
+
+def create_admin(conn: sqlite3.Connection, pw: str, church_name: str, lang: str) -> None:
+    """Atomic first-run setup: plain INSERT (IntegrityError if already set up),
+    settings written in the same transaction."""
+    pw_hash = _hasher.hash(pw)
+    try:
+        conn.execute("INSERT INTO admin(id, pw_hash) VALUES (1, ?)", (pw_hash,))
+        for k, v in (("church_name", church_name), ("lang", lang)):
+            conn.execute(
+                "INSERT INTO settings(key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (k, v))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def rotate_session_secret(conn: sqlite3.Connection) -> None:
+    _set_setting(conn, "session_secret", secrets.token_urlsafe(48))
 
 
 def verify(conn: sqlite3.Connection, pw: str) -> bool:
@@ -116,6 +140,10 @@ def _issue_csrf(response: Response) -> str:
     return token
 
 
+def require_admin_csrf(_csrf: None = Depends(check_csrf), _admin: None = Depends(require_admin)) -> None:
+    """Dependency for every router with non-GET routes (admin + CSRF)."""
+
+
 # ---- rate limit ----------------------------------------------------------
 
 def _recent_failures(ip: str) -> list[float]:
@@ -139,13 +167,13 @@ router = APIRouter(prefix="/api", dependencies=[Depends(check_csrf)])
 
 
 class SetupBody(BaseModel):
-    church_name: str
-    password: str
+    church_name: str = Field(max_length=100)
+    password: str = Field(max_length=1024)
     lang: str = "en"
 
 
 class LoginBody(BaseModel):
-    password: str
+    password: str = Field(max_length=1024)
 
 
 @router.get("/csrf")
@@ -165,9 +193,10 @@ def setup(body: SetupBody, response: Response, conn: sqlite3.Connection = Depend
         raise HTTPException(422, f"Password must be at least {MIN_PASSWORD} characters")
     if body.lang not in LANGS:
         raise HTTPException(422, "Unsupported language")
-    set_password(conn, body.password)
-    _set_setting(conn, "church_name", name)
-    _set_setting(conn, "lang", body.lang)
+    try:
+        create_admin(conn, body.password, name, body.lang)
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, "Already set up")
     _start_session(conn, response)
     return {"ok": True}
 

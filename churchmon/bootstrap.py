@@ -52,15 +52,20 @@ def ensure_tls(dir: Path) -> str:
         .add_extension(x509.SubjectAlternativeName(_san_entries()), critical=False)
         .sign(key, hashes.SHA256())
     )
-    key_path.write_bytes(key.private_bytes(
+    key_pem = key.private_bytes(
         serialization.Encoding.PEM,
         serialization.PrivateFormat.PKCS8,
         serialization.NoEncryption(),
-    ))
+    )
+    key_path.unlink(missing_ok=True)
+    fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(key_pem)
     try:
         os.chmod(key_path, 0o600)
     except OSError:
-        pass
+        if os.name != "nt":
+            raise
     cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
     return _fingerprint(cert)
 

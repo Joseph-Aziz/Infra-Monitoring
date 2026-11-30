@@ -15,6 +15,7 @@ def reset_admin(conn, read=getpass.getpass) -> int:
         print("Passwords do not match.", file=sys.stderr)
         return 1
     auth.set_password(conn, pw)
+    auth.rotate_session_secret(conn)  # invalidates all existing sessions
     print("Admin password updated.")
     return 0
 
