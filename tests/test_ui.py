@@ -157,3 +157,50 @@ def test_light_theme_and_dashboard_structure():
     assert "function metricAlerts(" in js and "st.thresholds" in js
     # logical properties only (RTL)
     assert not re.search(r"(margin|padding|border)-(left|right)|text-align:\s*(left|right)", html.replace("direction:ltr;text-align:left", ""))
+
+
+def test_detail_drawer_markup_and_routing():
+    html = (UI / "index.html").read_text(encoding="utf-8")
+    js = (UI / "app.js").read_text(encoding="utf-8")
+    # modal dialog: labelled, close button, inline-end placement (RTL-correct), full-screen on phones
+    assert re.search(r'<dialog id="drawer"[^>]*aria-labelledby="drawerTitle"', html)
+    assert 'id="drawerTitle"' in html and 'id="drawerClose"' in html
+    assert "inset-inline:auto 0" in html and "[dir=rtl] dialog.drawer" in html
+    assert re.search(r"@media\(max-width:600px\)\{dialog\.drawer\{width:100%", html)
+    # hash deep links; Back closes it; Esc, backdrop and focus return
+    assert "(server|service)" in js and "history.pushState" in js and 'addEventListener("popstate"' in js
+    assert 'addEventListener("hashchange"' in js and 'addEventListener("cancel"' in js and "showModal()" in js
+    assert 'ev.target === $("drawer")' in js and "[data-open=" in js
+    assert "history.go(-n)" in js and "function syncDrawer" in js
+    assert "syncDrawer();" in js.split("async function boot()")[1].split("function renderAuth")[0]
+    # cards open the drawer through real buttons (keyboard accessible), never a clickable div
+    srv = js.split("function serverCard")[1].split("const TYPE_KEY")[0]
+    assert 'class: "cardlink"' in srv and 'openDrawer("server", sv.id' in srv
+    cat = js.split("function catRow")[1].split("function categoriesSection")[0]
+    assert 'class: "cardlink"' in cat and 'openDrawer("service", s.id' in cat
+    drawer = js.split("// ---- detail drawer")[1].split("// ---- start")[0]
+    for k in ("function serverDrawer", "function serviceDrawer", "restartButton(s, refresh)", "openPicker(sv.id)",
+              "doRejoin(sv.id)", "removeServerFlow(sv.id)", "serverLastCheck(", "fmtBytes(sv.mem_used)", "historyStrip("):
+        assert k in drawer, k
+    assert set(re.findall(r'"/api/[a-z/]*', drawer)) <= {'"/api/status', '"/api/servers/'}  # existing endpoints only
+    assert "innerHTML" not in js
+    en = _dict_keys("en")
+    assert {"drawerResources", "drawerServices", "drawerActions", "drawerNotFound", "availabilityPct",
+            "updating", "updatedAgo", "emptyServersNext", "emptyServicesNext", "checksCount"} <= en
+
+
+def test_ux_polish_rules():
+    html = (UI / "index.html").read_text(encoding="utf-8")
+    js = (UI / "app.js").read_text(encoding="utf-8")
+    assert "min-height:44px" in html and ":focus-visible" in html and "font-variant-numeric:tabular-nums" in html
+    assert "prefers-reduced-motion:reduce" in html and "transition:none" in html
+    assert 'id="updating"' in html and 'role="status"' in html
+    # transitions only on transform/opacity
+    for decl in re.findall(r"transition:([^;}]*)", html):
+        assert re.fullmatch(r"(none(!important)?|(transform|opacity) \.2s ease)", decl.strip()), decl
+    # SVG icons, no glyph icons; status = icon + text
+    assert "createElementNS" in js and 'pill("ok", t("stOk"), "check")' in js
+    for glyph in ("↻", "↗", "▲"):
+        assert glyph not in js
+    assert "function skeleton(" in js and "function emptyState(" in js and "function tickAgo(" in js
+    assert "data-pre" in js and "setInterval(tickAgo" in js

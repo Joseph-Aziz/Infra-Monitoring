@@ -31,7 +31,32 @@ function h(tag, attrs, ...kids) {
   return el;
 }
 
+const SVGNS = "http://www.w3.org/2000/svg";
+const ICONS = {
+  check: ["M5 12l5 5 9-10"], x: ["M6 6l12 12", "M18 6L6 18"], minus: ["M6 12h12"],
+  clock: ["M3 12a9 9 0 1018 0 9 9 0 10-18 0", "M12 7v5l3 2"],
+  refresh: ["M20 11a8 8 0 10-2.3 5.7", "M20 4v7h-7"],
+  alert: ["M3 12a9 9 0 1018 0 9 9 0 10-18 0", "M12 8v5", "M12 16h.01"],
+  warn: ["M12 3l10 18H2z", "M12 10v4", "M12 17h.01"],
+};
+
+function icon(name) {
+  const svg = document.createElementNS(SVGNS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "ico");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  for (const d of ICONS[name] || []) {
+    const p = document.createElementNS(SVGNS, "path");
+    p.setAttribute("d", d);
+    svg.append(p);
+  }
+  return svg;
+}
+
 function applyLang() {
+  $("drawerClose").setAttribute("aria-label", t("close"));
+  $("drawerClose").title = t("close");
   document.documentElement.lang = lang;
   document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
   document.title = t("appName");
@@ -61,6 +86,7 @@ function setLang(l) {
   const vals = formValues();
   if (authed) render(); else renderAuth();
   restoreValues(vals);
+  if (drawerKind && drawerSt) paintDrawer(drawerSt);
 }
 
 // ---- API ----------------------------------------------------------------
@@ -237,7 +263,8 @@ async function boot() {
   try {
     await api("GET", "/api/status");
     authed = true;
-    return go("overview");
+    go("overview");
+    return syncDrawer();
   } catch (e) {
     if (!(e instanceof ApiError) || e.status !== 401) {
       main.replaceChildren(h("p", { class: "err", text: e.detail || String(e) }));
@@ -245,6 +272,7 @@ async function boot() {
     }
   }
   authed = false;
+  syncDrawer();
   renderNav(false);
   return renderAuth();
 }
@@ -331,13 +359,16 @@ function historyStrip(hist) {
     cells.map((c) => h("i", { class: c })));
 }
 
-function pill(cls, text) { return h("span", { class: "pill" + (cls ? " " + cls : ""), text }); }
+// Status is always icon + text + colour, never colour alone.
+function pill(cls, text, ic) {
+  return h("span", { class: "pill" + (cls ? " " + cls : "") }, ic ? icon(ic) : null, text);
+}
 
 function statePill(st) {
-  if (st === "ok") return pill("ok", t("stOk"));
-  if (st === "bad") return pill("bad", t("stBad"));
-  if (st === "pending") return pill("", t("pending"));
-  return pill("", t("notMonitored"));
+  if (st === "ok") return pill("ok", t("stOk"), "check");
+  if (st === "bad") return pill("bad", t("stBad"), "x");
+  if (st === "pending") return pill("", t("pending"), "clock");
+  return pill("", t("notMonitored"), "minus");
 }
 
 function groupLabel(s, groups) { return groups.some((g) => g.name === s.grp) ? s.grp : t("notSorted"); }
@@ -460,17 +491,20 @@ function serverStats(st, sv) {
 }
 
 async function pageOverview(main) {
-  const holder = h("div");
+  const holder = h("div", {}, skeleton());
   main.append(holder, h("p", { class: "muted", text: t("autoRefresh") }));
   let last = null;
   const rerender = () => { if (last) holder.replaceChildren(overviewBody(last, refresh, rerender)); };
   const refresh = async () => {
     if (view !== "overview") return;
     let st;
+    setBusy(true);
     try { st = await api("GET", "/api/status"); } catch (e) {
+      setBusy(false);
       if (e instanceof ApiError && e.status === 401) { stopTimer(); authed = false; await boot(); }
       return;
     }
+    setBusy(false);
     last = st;
     rerender();
     maybeOpenPicker(st);
@@ -501,6 +535,27 @@ function agoText(ts) {
   return t("agoHour").replace("{n}", Math.round(sec / 3600));
 }
 
+// Relative time that the page ticker keeps current without a re-render.
+function agoEl(ts, prefix) {
+  return h("span", { "data-ago": ts || "", "data-pre": prefix || "", text: (prefix || "") + agoText(ts) });
+}
+
+let lastUpdated = 0;
+
+function tickAgo() {
+  document.querySelectorAll("[data-pre]").forEach((el) => { el.textContent = el.dataset.pre + agoText(el.dataset.ago); });
+  const u = $("updating");
+  if (!u.dataset.busy) u.textContent = lastUpdated ? t("updatedAgo").replace("{ago}", agoText(new Date(lastUpdated).toISOString())) : "";
+}
+
+function setBusy(on) {
+  const u = $("updating");
+  if (on) { u.dataset.busy = "1"; u.replaceChildren(icon("refresh"), t("updating")); return; }
+  delete u.dataset.busy;
+  lastUpdated = Date.now();
+  tickAgo();
+}
+
 function serverLastCheck(st, sv) {
   const stamps = st.services.filter((s) => s.server_id === sv.id && s.ts).map((s) => s.ts);
   if (sv.metrics_at) stamps.push(sv.metrics_at);
@@ -523,15 +578,17 @@ function serverCard(st, sv, th) {
   const meta = [sv.host, t(TYPE_KEY[sv.type] || "type_linux"), sv.ncpu ? sv.ncpu + " " + t("vcpu") : null].filter(Boolean).join(" · ");
   return h("div", { class: "card server" },
     h("div", { class: "gtop" },
-      h("div", {}, h("h3", { text: sv.name }), h("div", { class: "muted small-meta", text: meta })),
-      on === "on" ? pill("ok", t("svOnline")) : on === "off" ? pill("bad", t("svOffline")) : pill("", t("stPending"))),
+      h("div", {}, h("h3", {}, h("button", { class: "cardlink", "data-open": "server:" + sv.id, text: sv.name,
+        onclick: (ev) => openDrawer("server", sv.id, ev.currentTarget) })),
+      h("div", { class: "muted small-meta", text: meta })),
+      on === "on" ? pill("ok", t("svOnline"), "check") : on === "off" ? pill("bad", t("svOffline"), "x") : pill("", t("stPending"), "clock")),
     metricRow("alertCpu", sv.cpu_pct, "", th),
     metricRow("alertRam", memPct, sv.mem_total ? fmtBytes(sv.mem_used) + " / " + fmtBytes(sv.mem_total) : "", th),
     metricRow("alertDisk", diskPct, sv.disk_total ? fmtBytes(sv.disk_used) + " / " + fmtBytes(sv.disk_total) : "", th),
     h("div", { class: "foot sfoot" },
-      h("span", { text: t("lastCheck") + ": " + agoText(serverLastCheck(st, sv)) }),
+      agoEl(serverLastCheck(st, sv), t("lastCheck") + ": "),
       h("span", { class: "rowbtns" },
-        h("button", { class: "btn secondary small", text: t("details") + " ↗", onclick: () => go("server", sv.id) }),
+        h("button", { class: "btn secondary small", text: t("details"), onclick: (ev) => openDrawer("server", sv.id, ev.currentTarget) }),
         h("button", { class: "btn secondary small", text: t("chooseServices"), onclick: () => openPicker(sv.id) }))));
 }
 
@@ -542,6 +599,17 @@ const GROUP_SUB = { "Website": "subWebsite", "Proxy": "subProxy", "App servers":
   "Remote access": "subRemote", "Backups": "subBackups", "Servers": "subServers", "Containers": "subContainers" };
 
 let serverFilter = "all";
+
+function emptyState(text, ctaLabel, onCta) {
+  return h("div", { class: "empty" }, h("p", { class: "muted", text }),
+    h("button", { class: "btn", text: ctaLabel, onclick: onCta }));
+}
+
+function skeleton() {
+  const cards = (n) => Array.from({ length: n }, () => h("div", { class: "card skelcard skel" }));
+  return h("div", { "aria-busy": "true" }, h("span", { class: "sr", role: "status", text: t("loading") }),
+    h("div", { class: "grid four" }, cards(4)), h("div", { class: "grid sgrid" }, cards(3)));
+}
 
 function serversSection(st, rerender) {
   const th = st.thresholds || { warn: 75, crit: 90 };
@@ -558,7 +626,7 @@ function serversSection(st, rerender) {
   return h("section", {},
     h("div", { class: "sechead" }, h("div", {}, h("h2", { text: t("navServers") }), h("p", { class: "muted", text: t("serversSub") }))),
     types.length > 1 ? tabs : null,
-    st.servers.length ? grid : h("p", { class: "muted", text: t("noServers") }));
+    st.servers.length ? grid : emptyState(t("noServers") + " " + t("emptyServersNext"), t("navAddServer"), () => go("addserver")));
 }
 
 function restartButton(s, refresh) {
@@ -577,7 +645,8 @@ function catRow(s, refresh) {
   }
   if ((s.kind === "systemd" || s.kind === "docker") && s.restart_allowed && s.monitored) btns.append(restartButton(s, refresh));
   return h("div", { class: "svc" },
-    h("div", { class: "n" }, h("b", { text: s.name }), h("small", { class: "muted", text: meta })),
+    h("div", { class: "n" }, h("b", {}, h("button", { class: "cardlink", "data-open": "service:" + s.id, text: s.name,
+      onclick: (ev) => openDrawer("service", s.id, ev.currentTarget) })), h("small", { class: "muted", text: meta })),
     btns.children.length ? btns : null, statePill(stt));
 }
 
@@ -605,21 +674,23 @@ function categoriesSection(st, refresh) {
   }
   return h("section", {},
     h("div", { class: "sechead" }, h("div", {}, h("h2", { text: t("servicesByCategory" ) }), h("p", { class: "muted", text: t("servicesByCategorySub") }))),
-    grid.children.length ? grid : h("p", { class: "muted", text: t("nothingYet") }));
+    grid.children.length ? grid : emptyState(t("nothingYet") + ". " + t("emptyServicesNext"),
+      st.servers.length ? t("chooseServices") : t("navAddServer"),
+      () => (st.servers.length ? openPicker(st.servers[0].id) : go("addserver"))));
 }
 
 function alertsSection(monitored, groups, alerts) {
   const items = [];
   for (const s of monitored.filter((x) => x.ok === false)) {
     const g = groups.find((x) => x.name === s.grp);
-    items.push(h("div", { class: "card alertcard" }, h("span", { class: "aglyph bad", text: "!" }),
+    items.push(h("div", { class: "card alertcard" }, h("span", { class: "aglyph bad" }, icon("alert")),
       h("div", { class: "n" }, h("b", { text: s.name }),
         h("small", { text: [s.server, groupLabel(s, groups)].filter(Boolean).join(" · ") }),
         h("small", {}, statusLine(s)),
         g && g.fix_text ? h("small", {}, h("b", { text: t("fixLabel") + " " }), g.fix_text) : null)));
   }
   for (const a of alerts) {
-    items.push(h("div", { class: "card alertcard" }, h("span", { class: "aglyph " + (a.crit ? "bad" : "warn"), text: a.crit ? "!" : "▲" }),
+    items.push(h("div", { class: "card alertcard" }, h("span", { class: "aglyph " + (a.crit ? "bad" : "warn") }, icon(a.crit ? "alert" : "warn")),
       h("div", { class: "n" }, h("b", { text: a.server }),
         h("small", { text: t(a.key) + " " + a.pct + "% · " + t(a.crit ? "levelCritical" : "levelWarning") }))));
   }
@@ -647,7 +718,7 @@ function overviewBody(st, refresh, rerender) {
   const wrap = h("div", {},
     h("div", { class: "head" }, h("div", {}, h("h2", { text: t("navOverview") }), h("p", { class: "muted", text: t("overviewSub") })),
       h("div", { class: "rowbtns" }, pill(cls, t(key)),
-        h("button", { class: "btn secondary", text: "↻ " + t("refresh"), onclick: () => refresh() }))),
+        h("button", { class: "btn secondary", onclick: () => refresh() }, icon("refresh"), t("refresh")))),
     h("div", { class: "grid four" },
       kpi("kpiServersOnline", online, "/" + st.servers.length, null, "", badServers + " " + t("withIssues"), ""),
       kpi("kpiServicesHealthy", up, "/" + monitored.length, null, "", t("monitoredWord"), pend + " " + t("pendingWord")),
@@ -669,7 +740,7 @@ async function pageServers(main) {
   if (!st) return;
   main.append(h("div", { class: "head" }, h("h2", { text: t("navServers") })));
   maybeOpenPicker(st);
-  if (!st.servers.length) { main.append(h("p", { class: "muted", text: t("noServers") })); return; }
+  if (!st.servers.length) { main.append(emptyState(t("noServers") + " " + t("emptyServersNext"), t("navAddServer"), () => go("addserver"))); return; }
   const rows = st.servers.map((sv) => {
     const x = serverStats(st, sv);
     return h("tr", {}, h("td", {}, h("b", { text: sv.name })), h("td", { text: sv.host || "" }), h("td", { text: String(x.total) }),
@@ -729,17 +800,7 @@ async function pageServer(main) {
       const r = await guard(() => api("GET", "/api/servers/" + id + "/uninstall-command"));
       if (r) output.replaceChildren(cmdBox(t("uninstallCommand"), r.uninstall_command));
     } }),
-    h("button", { class: "btn danger", text: t("removeServer"), onclick: () => confirmDialog(
-      t("removeTitle"), t("removeBody"), async () => {
-        const r = await guard(() => api("DELETE", "/api/servers/" + id));
-        if (!r) return;
-        toast(t("removed"));
-        go("servers");
-        dialog((close) => [h("h3", { i18n: "removed" }),
-          h("p", { class: "bad-text", i18n: "copyNow" }),
-          cmdBox(t("uninstallCommand"), r.uninstall_command),
-          h("menu", {}, h("button", { class: "btn secondary", i18n: "close", onclick: close }))]);
-      }, true) })), output);
+    h("button", { class: "btn danger", text: t("removeServer"), onclick: () => removeServerFlow(id) })), output);
 }
 
 // ---- add server -------------------------------------------------------------------
@@ -995,6 +1056,211 @@ async function pageAudit(main) {
       h("td", { text: r.action }), h("td", { text: r.target }), h("td", { text: r.outcome })))));
   main.append(h("div", { class: "box" }, tbl));
 }
+
+// ---- detail drawer ---------------------------------------------------------------------
+// A modal side sheet (inline-end, full screen on phones) for one server or one service.
+// The URL hash (#server/ID, #service/ID) is the single source of truth, so Back closes it
+// and a link opens it directly. Data comes from the existing /api/status payload.
+
+const DRAWER_RE = /^#(server|service)\/(\d+)$/;
+let drawerKind = null, drawerId = null, drawerOpener = null, drawerOpenKey = "";
+let drawerSt = null, drawerTimer = null, drawerSeq = 0, drawerClosing = false, drawerHiding = false;
+
+function hashTarget() {
+  const m = DRAWER_RE.exec(location.hash);
+  return m ? { kind: m[1], id: Number(m[2]) } : null;
+}
+
+function drawerDepth() { return (history.state && history.state.drawerDepth) || 0; }
+
+function openDrawer(kind, id, opener) {
+  if (!$("drawer").open) { drawerOpener = opener || document.activeElement; drawerOpenKey = kind + ":" + id; }
+  const target = "#" + kind + "/" + id;
+  if (location.hash !== target) history.pushState({ drawerDepth: drawerDepth() + 1 }, "", target);
+  syncDrawer();
+}
+
+function closeDrawer() {
+  const n = drawerDepth();
+  if (n > 0) { drawerClosing = true; history.go(-n); return; } // popstate then closes it
+  if (hashTarget()) history.replaceState(null, "", location.pathname + location.search);
+  syncDrawer();
+}
+
+function hideDrawer() {
+  const dlg = $("drawer");
+  clearInterval(drawerTimer);
+  drawerTimer = null;
+  drawerSeq++;
+  drawerKind = null;
+  drawerId = null;
+  if (!dlg.open || drawerHiding) return;
+  drawerHiding = true;
+  const opener = drawerOpener, key = drawerOpenKey;
+  drawerOpener = null;
+  drawerOpenKey = "";
+  dlg.classList.remove("in");
+  const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  setTimeout(() => {
+    drawerHiding = false;
+    if (drawerKind) return; // reopened meanwhile
+    if (dlg.open) dlg.close();
+    const back = (opener && opener.isConnected && opener) || (key && document.querySelector('[data-open="' + key + '"]')) || $("main");
+    back.focus();
+  }, reduced ? 0 : 200);
+}
+
+async function syncDrawer() {
+  if (drawerClosing) {
+    drawerClosing = false;
+    if (hashTarget()) history.replaceState(null, "", location.pathname + location.search); // deep-link entry
+  }
+  const tg = authed ? hashTarget() : null;
+  const dlg = $("drawer");
+  if (!tg) { hideDrawer(); return; }
+  if (dlg.open && drawerKind === tg.kind && drawerId === tg.id) return;
+  const wasOpen = dlg.open;
+  const seq = ++drawerSeq;
+  drawerKind = tg.kind;
+  drawerId = tg.id;
+  if (!wasOpen) {
+    drawerOpenKey = drawerOpenKey || tg.kind + ":" + tg.id;
+    $("drawerTitle").textContent = t("loading");
+    $("drawerSub").replaceChildren();
+    $("drawerBody").replaceChildren(h("div", { class: "skel skelcard", "aria-hidden": "true" }));
+    dlg.showModal();
+  }
+  requestAnimationFrame(() => dlg.classList.add("in"));
+  clearInterval(drawerTimer);
+  drawerTimer = setInterval(() => loadDrawer(drawerSeq), 15000);
+  await loadDrawer(seq);
+}
+
+async function loadDrawer(seq) {
+  const st = await guard(() => api("GET", "/api/status"));
+  if (seq !== drawerSeq || !drawerKind) return;
+  if (!st) { $("drawerBody").replaceChildren(h("p", { class: "err", text: t("errNetwork") })); return; }
+  paintDrawer(st);
+}
+
+function paintDrawer(st) {
+  drawerSt = st;
+  const body = $("drawerBody");
+  const btns = [...body.querySelectorAll("button")];
+  const idx = body.contains(document.activeElement) ? btns.indexOf(document.activeElement) : -1;
+  const top = body.scrollTop;
+  const out = (drawerKind === "server" ? serverDrawer : serviceDrawer)(st);
+  if (!out) {
+    $("drawerTitle").textContent = t("drawerNotFound");
+    $("drawerSub").replaceChildren();
+    body.replaceChildren(h("button", { class: "btn secondary", text: t("close"), onclick: closeDrawer }));
+    return;
+  }
+  $("drawerTitle").textContent = out.title;
+  $("drawerSub").replaceChildren(...out.sub);
+  body.replaceChildren(...out.nodes.filter(Boolean));
+  body.scrollTop = top;
+  if (idx >= 0) ([...body.querySelectorAll("button")][idx] || $("drawerClose")).focus();
+}
+
+function dsec(titleKey, ...kids) { return h("section", { class: "dsec" }, h("h3", { text: t(titleKey) }), ...kids.flat(Infinity)); }
+
+function facts(rows) {
+  const dl = h("dl", { class: "facts" });
+  for (const [k, v] of rows) dl.append(h("dt", { text: t(k) }), h("dd", {}, v));
+  return dl;
+}
+
+function historyBlock(list) {
+  if (!list.length) return h("p", { class: "muted", text: t("noData") });
+  const up = list.filter((r) => r.ok).length;
+  return h("div", {}, historyStrip(list),
+    h("div", { class: "foot" }, h("span", { text: t("availabilityPct") }),
+      h("span", { text: (Math.round(up * 1000 / list.length) / 10) + "% · " + t("checksCount").replace("{n}", list.length) })));
+}
+
+function serverDrawer(st) {
+  const sv = st.servers.find((x) => x.id === drawerId);
+  if (!sv) return null;
+  const th = st.thresholds || { warn: 75, crit: 90 };
+  const mon = st.services.filter((s) => s.server_id === sv.id && s.monitored);
+  const on = serverOnline(st, sv);
+  const memPct = sv.mem_total ? sv.mem_used * 100 / sv.mem_total : null;
+  const diskPct = sv.disk_total ? sv.disk_used * 100 / sv.disk_total : null;
+  const refresh = () => loadDrawer(drawerSeq);
+  const statePillNode = on === "on" ? pill("ok", t("svOnline"), "check") : on === "off" ? pill("bad", t("svOffline"), "x")
+    : pill("", t("stPending"), "clock");
+  return {
+    title: sv.name,
+    sub: [statePillNode],
+    nodes: [
+      dsec("drawerResources",
+        facts([["colHost", sv.host || "—"], ["kind", t(TYPE_KEY[sv.type] || "type_linux")],
+          ["vcpu", sv.ncpu ? String(sv.ncpu) : "—"], ["lastCheck", agoEl(serverLastCheck(st, sv), "")]]),
+        metricRow("alertCpu", sv.cpu_pct, sv.ncpu ? sv.ncpu + " " + t("vcpu") : "", th),
+        metricRow("alertRam", memPct, sv.mem_total ? fmtBytes(sv.mem_used) + " / " + fmtBytes(sv.mem_total) : "", th),
+        metricRow("alertDisk", diskPct, sv.disk_total ? fmtBytes(sv.disk_used) + " / " + fmtBytes(sv.disk_total) : "", th)),
+      dsec("history24", historyBlock(mon.flatMap((s) => s.history || []))),
+      dsec("drawerServices", mon.length ? mon.map((s) => catRow(s, refresh))
+        : emptyState(t("noneMonitored"), t("chooseServices"), () => openPicker(sv.id))),
+      dsec("drawerActions", h("div", { class: "rowbtns" },
+        h("button", { class: "btn", text: t("chooseServices"), onclick: () => openPicker(sv.id) }),
+        h("button", { class: "btn secondary", text: t("details"), onclick: () => { closeDrawer(); go("server", sv.id); } }),
+        h("button", { class: "btn secondary", text: t("rejoin"), onclick: () => doRejoin(sv.id) }),
+        h("button", { class: "btn danger", text: t("removeServer"), onclick: () => removeServerFlow(sv.id) }))),
+    ],
+  };
+}
+
+function serviceDrawer(st) {
+  const s = st.services.find((x) => x.id === drawerId);
+  if (!s) return null;
+  const stt = serviceState(s);
+  const g = st.groups.find((x) => x.name === s.grp);
+  const refresh = () => loadDrawer(drawerSeq);
+  const serverNode = s.server_id
+    ? h("button", { class: "linkbtn", text: s.server, onclick: (ev) => openDrawer("server", s.server_id, ev.currentTarget) })
+    : "—";
+  const acts = h("div", { class: "rowbtns" });
+  if (s.detail === "identity_changed" && s.server_id) {
+    acts.append(h("button", { class: "btn", text: t("rejoin"), onclick: () => doRejoin(s.server_id) }));
+  }
+  if ((s.kind === "systemd" || s.kind === "docker") && s.restart_allowed && s.monitored) acts.append(restartButton(s, refresh));
+  return {
+    title: s.name,
+    sub: [statePill(stt)],
+    nodes: [
+      dsec("colStatus", stt === "ok" || stt === "bad" ? h("p", {}, statusLine(s)) : h("p", { class: "muted", text: t(stt === "off" ? "notMonitored" : "pending") }),
+        stt === "bad" && g && g.fix_text ? h("p", { class: "fix" }, h("b", { text: t("fixLabel") + " " }), g.fix_text) : null),
+      dsec("services", facts([["colServer", serverNode], ["kind", s.kind || "—"], ["port", s.port ? String(s.port) : "—"],
+        ["colGroup", groupLabel(s, st.groups)], ["lastCheck", agoEl(s.ts, "")]])),
+      dsec("history24", s.monitored ? historyBlock(s.history || []) : h("p", { class: "muted", text: t("notMonitored") })),
+      acts.children.length ? dsec("drawerActions", acts) : null,
+    ],
+  };
+}
+
+function removeServerFlow(id) {
+  confirmDialog(t("removeTitle"), t("removeBody"), async () => {
+    const r = await guard(() => api("DELETE", "/api/servers/" + id));
+    if (!r) return;
+    toast(t("removed"));
+    if (drawerKind) closeDrawer();
+    go("servers");
+    dialog((close) => [h("h3", { i18n: "removed" }),
+      h("p", { class: "bad-text", i18n: "copyNow" }),
+      cmdBox(t("uninstallCommand"), r.uninstall_command),
+      h("menu", {}, h("button", { class: "btn secondary", i18n: "close", onclick: close }))]);
+  }, true);
+}
+
+$("drawerClose").append(icon("x"));
+$("drawerClose").addEventListener("click", closeDrawer);
+$("drawer").addEventListener("cancel", (ev) => { ev.preventDefault(); closeDrawer(); }); // Esc
+$("drawer").addEventListener("click", (ev) => { if (ev.target === $("drawer")) closeDrawer(); }); // backdrop
+window.addEventListener("popstate", syncDrawer);
+window.addEventListener("hashchange", syncDrawer);
+setInterval(tickAgo, 5000);
 
 // ---- start ---------------------------------------------------------------------------
 

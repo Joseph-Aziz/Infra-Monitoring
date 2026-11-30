@@ -5,24 +5,25 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Infra Monitor</title>
 <style>
-:root{--bg:#f4f7fb;--surface:#fff;--ink:#17243a;--muted:#66758a;--line:#e3e9f2;--blue:#2f6fe0;--blue2:#645cf5;
---ok:#168454;--warn:#a86500;--bad:#c0263d;--unk:#66758a;--okbg:#e3f6ee;--warnbg:#fff4e0;--badbg:#fde8ec;--unkbg:#eef2f7;
+:root{--bg:#f4f7fb;--surface:#fff;--ink:#17243a;--muted:#56647a;--line:#e3e9f2;--blue:#2a62cc;--blue2:#645cf5;
+--ok:#0f6445;--warn:#8a5000;--bad:#c0263d;--unk:#56647a;--okbg:#e3f6ee;--warnbg:#fff4e0;--badbg:#fde8ec;--unkbg:#eef2f7;
 --barok:#2fbf8a;--barwarn:#f0a929;--barbad:#e5546b;--shadow:0 1px 2px rgba(23,36,58,.05),0 6px 18px rgba(23,36,58,.05)}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",Tahoma,Arial,sans-serif}
-header{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:16px 30px;background:var(--surface);border-bottom:1px solid var(--line)}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",Tahoma,Arial,sans-serif;font-variant-numeric:tabular-nums}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:16px 30px;background:var(--surface);border-bottom:1px solid var(--line)}
 .brand{display:flex;align-items:center;gap:12px}
 .logo{width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,#50b4ff,var(--blue2));display:grid;place-items:center;color:#fff;font-size:20px;font-weight:800}
 header h1{margin:0;font-size:20px}
 .hright{display:flex;gap:8px;align-items:center}
 .tabs{display:flex;gap:8px;flex-wrap:wrap;padding:12px 30px;background:var(--bg);position:sticky;top:0;z-index:3;border-bottom:1px solid var(--line)}
 .tabs:empty{display:none}
-.tab{background:var(--surface);border:1px solid var(--line);color:var(--muted);padding:8px 14px;border-radius:999px;cursor:pointer;font:inherit;font-size:13px;font-weight:600}
+.tab{min-height:44px;background:var(--surface);border:1px solid var(--line);color:var(--muted);padding:8px 14px;border-radius:999px;cursor:pointer;font:inherit;font-size:13px;font-weight:600}
 .tab.active{background:var(--blue);border-color:var(--blue);color:#fff}
 main{max-width:1400px;margin:0 auto;padding:22px 30px}
-.btn{border:0;border-radius:10px;padding:9px 14px;font:inherit;font-weight:700;cursor:pointer;background:var(--blue);color:#fff;min-height:40px}
+.btn{border:0;border-radius:10px;padding:9px 14px;font:inherit;font-weight:700;cursor:pointer;background:var(--blue);color:#fff;min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:6px}
 .btn.secondary{background:var(--surface);color:var(--ink);border:1px solid var(--line)}
-.btn.small{padding:4px 10px;font-size:13px;min-height:32px}
+.btn.small{padding:4px 12px;font-size:13px;min-height:44px}
+.btn.iconbtn{padding:0;width:44px}
 .btn.danger{background:var(--bad);color:#fff}
 .btn[disabled]{opacity:.55;cursor:wait}
 :focus-visible{outline:3px solid var(--blue);outline-offset:2px}
@@ -45,11 +46,11 @@ main{max-width:1400px;margin:0 auto;padding:22px 30px}
 .small-meta{font-size:12px;margin-top:2px}
 .metricrow{margin:12px 0}.mtop{display:flex;justify-content:space-between;gap:8px;font-size:12px}.metricrow .bar{margin:6px 0 0}
 .sfoot{border-top:1px solid var(--line);padding-top:10px;margin-top:14px;align-items:center;flex-wrap:wrap}
-.svc{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
+.svc{position:relative;flex-wrap:wrap;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
 .svc:last-of-type{border-bottom:0}.svc .n{flex:1;min-width:0;overflow-wrap:anywhere}.svc small{display:block;font-size:11px}
 .cat .gtop{padding-bottom:10px;border-bottom:1px solid var(--line);align-items:flex-start}
 .alertcard{display:flex;gap:12px;align-items:flex-start;padding:14px}.alertcard small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
-.aglyph{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:13px;flex:none;background:var(--unkbg)}
+.aglyph{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;flex:none;background:var(--unkbg)}
 .aglyph.bad{background:var(--badbg);color:var(--bad)}.aglyph.warn{background:var(--warnbg);color:var(--warn)}
 .metric.crit{color:var(--bad)}.metric.warn{color:var(--warn)}
 summary{cursor:pointer;font-weight:700;margin-bottom:10px}
@@ -59,7 +60,7 @@ summary{cursor:pointer;font-weight:700;margin-bottom:10px}
 .bar i{display:block;height:100%;border-radius:99px;background:var(--blue)}
 .bar.ok i{background:var(--barok)}.bar.warn i{background:var(--barwarn)}.bar.bad i{background:var(--barbad)}
 .foot{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted);margin-top:8px}
-.pill{display:inline-block;border-radius:999px;padding:3px 10px;font-size:11px;font-weight:700;background:var(--unkbg);color:var(--unk);white-space:nowrap}
+.pill{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:3px 10px;font-size:11px;font-weight:700;background:var(--unkbg);color:var(--unk);white-space:nowrap}
 .pill.ok{background:var(--okbg);color:var(--ok)}.pill.warn{background:var(--warnbg);color:var(--warn)}.pill.bad{background:var(--badbg);color:var(--bad)}
 .gtop{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:8px}
 .gtop h3{margin:0;font-size:15px}
@@ -77,7 +78,7 @@ summary{cursor:pointer;font-weight:700;margin-bottom:10px}
 .rowbtns{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 label{display:grid;gap:3px;font-size:13px;color:var(--muted);margin-bottom:10px}
 input,select{padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);font:inherit;width:100%;max-width:460px}
-select.small{width:auto;max-width:180px;padding:4px 8px;min-height:32px;font-size:13px}
+select.small{width:auto;max-width:180px;padding:4px 8px;min-height:44px;font-size:13px}
 input[type=checkbox]{width:auto}
 .cmd{display:flex;gap:8px;align-items:flex-start}
 .cmd code{flex:1;display:block;padding:10px;background:var(--bg);border-radius:10px;font-size:12px;word-break:break-all;max-height:140px;overflow:auto;direction:ltr;text-align:left}
@@ -114,6 +115,45 @@ dialog menu{display:flex;gap:8px;justify-content:flex-end;padding:0;margin:14px 
 .strip i.ok{background:var(--barok)}.strip i.bad{background:var(--barbad)}
 .mb{margin-bottom:15px}
 .hidden{display:none}
+.ico{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.card.server,.svc{position:relative}
+.cardlink{all:unset;cursor:pointer;font:inherit;font-weight:700;color:inherit;display:inline;overflow-wrap:anywhere}
+.cardlink::after{content:"";position:absolute;inset:0;border-radius:inherit}
+.cardlink:focus-visible{outline:none}
+.cardlink:focus-visible::after{outline:3px solid var(--blue);outline-offset:2px}
+.card.server:hover,.svc:hover{background:#f8fafd}
+.card.server .btn,.svc .btn,.svc .rowbtns{position:relative;z-index:1}
+.card.server h3 .cardlink{font-size:14px}
+.upd{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.upd .ico{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.skel{background:var(--line);border-radius:10px;animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.45}}
+.skelcard{min-height:120px}
+.empty{display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding:20px;border:1px dashed var(--line);border-radius:15px;background:var(--surface)}
+.empty p{margin:0}
+dialog.drawer{position:fixed;margin:0;padding:0;inset-block:0;inset-inline:auto 0;width:min(480px,100%);max-width:none;height:100dvh;max-height:none;border-radius:0;overflow:hidden;flex-direction:column;transform:translateX(100%);transition:transform .2s ease}
+dialog.drawer[open]{display:flex}
+[dir=rtl] dialog.drawer{transform:translateX(-100%)}
+dialog.drawer.in{transform:none}
+dialog.drawer::backdrop{opacity:0;transition:opacity .2s ease}
+dialog.drawer.in::backdrop{opacity:1}
+.dhead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}
+.dhead h2{margin:0;font-size:19px;overflow-wrap:anywhere}
+.dsub{font-size:13px;margin-top:2px}
+.dbody{flex:1;min-height:0;overflow-y:auto;padding:16px 20px 24px}
+.dsec{margin-bottom:20px}
+.dsec>h3{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 8px}
+.facts{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:0;font-size:14px}
+.facts dt{color:var(--muted)}.facts dd{margin:0;overflow-wrap:anywhere}
+.linkbtn{all:unset;cursor:pointer;color:var(--blue);font-weight:700;text-decoration:underline;overflow-wrap:anywhere}
+.linkbtn:focus-visible{outline:3px solid var(--blue);outline-offset:2px;border-radius:4px}
+.dsec .svc{padding:6px 0}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media(max-width:600px){dialog.drawer{width:100%}}
+@media(max-width:480px){.four,.sgrid,.cgrid,.agrid{grid-template-columns:1fr}.hright{flex-wrap:wrap}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
 @media(max-width:1100px){.sgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.cgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:900px){.four{grid-template-columns:repeat(2,minmax(0,1fr))}.two{grid-template-columns:1fr}}
 @media(max-width:700px){.sgrid,.cgrid,.agrid{grid-template-columns:1fr}}
@@ -124,14 +164,22 @@ dialog menu{display:flex;gap:8px;justify-content:flex-end;padding:0;margin:14px 
 <header>
   <div class="brand"><div class="logo" aria-hidden="true">I</div><h1 data-i18n="appName">Infra Monitor</h1></div>
   <div class="hright">
+    <span id="updating" class="upd" role="status" aria-live="polite"></span>
     <button type="button" class="btn secondary small" id="langBtn"></button>
     <button type="button" class="btn secondary small hidden" id="logoutBtn" data-i18n="logout">Log out</button>
   </div>
 </header>
 <nav id="nav" class="tabs"></nav>
-<main id="main"><p data-i18n="loading">Loading...</p></main>
+<main id="main" tabindex="-1"><p data-i18n="loading">Loading...</p></main>
 <div id="toast" aria-live="polite"></div>
 <dialog id="dlg"></dialog>
+<dialog id="drawer" class="drawer" aria-labelledby="drawerTitle">
+  <div class="dhead">
+    <div><h2 id="drawerTitle"></h2><div id="drawerSub" class="muted dsub"></div></div>
+    <button type="button" class="btn secondary iconbtn" id="drawerClose"></button>
+  </div>
+  <div class="dbody" id="drawerBody"></div>
+</dialog>
 <script src="/static/i18n.js"></script>
 <script src="/static/app.js"></script>
 </body>

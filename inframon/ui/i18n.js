@@ -199,7 +199,17 @@ const I18N = {
     subRemote: "الدخول عن بُعد",
     subBackups: "النسخ الاحتياطي",
     subServers: "خدمات النظام",
-    subContainers: "حاويات دوكر"
+    subContainers: "حاويات دوكر",
+    updating: "جارٍ التحديث...",
+    updatedAgo: "تم التحديث {ago}",
+    drawerResources: "الموارد",
+    drawerServices: "الخدمات المراقبة",
+    drawerActions: "إجراءات",
+    drawerNotFound: "هذا العنصر لم يعد موجوداً.",
+    availabilityPct: "التوفر خلال 24 ساعة",
+    emptyServersNext: "أضف خادماً لبدء المراقبة.",
+    emptyServicesNext: "اختر الخدمات التي تريد مراقبتها.",
+    checksCount: "{n} فحصاً"
   },
   en: {
     appName: "Infra Monitor",
@@ -400,6 +410,16 @@ const I18N = {
     subRemote: "Remote access",
     subBackups: "Backup jobs",
     subServers: "System services",
-    subContainers: "Docker containers"
+    subContainers: "Docker containers",
+    updating: "Updating...",
+    updatedAgo: "Updated {ago}",
+    drawerResources: "Resources",
+    drawerServices: "Monitored services",
+    drawerActions: "Actions",
+    drawerNotFound: "This item no longer exists.",
+    availabilityPct: "Availability, 24 hours",
+    emptyServersNext: "Add a server to start monitoring.",
+    emptyServicesNext: "Choose which services to monitor.",
+    checksCount: "{n} checks"
   }
 };
