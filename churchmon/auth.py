@@ -101,13 +101,12 @@ def _serializer(conn) -> URLSafeTimedSerializer:
 
 
 def get_conn(request: Request):
-    """One SQLite connection per request, closed afterwards. Falls back to the shared
-    app.state.conn only when app.state.db_path is not set (simple tests)."""
+    """One SQLite connection per request, closed afterwards. The schema is created once at
+    startup (db.connect(path) / create_app), not here."""
     path = getattr(request.app.state, "db_path", None)
     if path is None:
-        yield request.app.state.conn
-        return
-    conn = db.connect(path)
+        raise RuntimeError("app.state.db_path is not set; build the app with create_app()")
+    conn = db.connect(path, init=False)
     try:
         yield conn
     finally:

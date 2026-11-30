@@ -33,7 +33,6 @@ def client(seeded, tmp_path):
     auth.reset_rate_limits()
     app = FastAPI()
     app.state.db_path = str(tmp_path / "t.db")
-    app.state.conn = seeded
     app.include_router(join.router)
     app.include_router(auth.router)
     return TestClient(app, base_url="https://testserver")

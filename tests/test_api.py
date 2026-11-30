@@ -1,0 +1,249 @@
+import base64
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from churchmon import api, app as appmod, auth, checks, db, join
+
+HK = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIhostkeyhostkeyhostkeyhostkeyhostkey00"
+PUB = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItestkeytestkeytestkeytestkeytestkeytest churchmon-dashboard"
+LIST_OUT = "nginx systemd nginx restart\ndb docker db\n"
+
+
+@pytest.fixture
+def app(tmp_path, monkeypatch):
+    auth.reset_rate_limits()
+    monkeypatch.setattr(checks, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(appmod.bootstrap, "ensure_tls", lambda d: "ab" * 32)
+    monkeypatch.setattr(appmod.bootstrap, "ensure_ssh_key", lambda d: PUB)
+    return appmod.create_app(tmp_path, poll=False)
+
+
+@pytest.fixture
+def client(app):
+    c = TestClient(app, base_url="https://testserver")
+    c.headers["X-CSRF"] = c.get("/api/csrf").json()["csrf"]
+    return c
+
+
+@pytest.fixture
+def admin(client):
+    assert client.post("/api/setup", json={"church_name": "X", "password": "correct horse"}).status_code == 200
+    return client
+
+
+@pytest.fixture
+def conn(app):
+    c = db.connect(app.state.db_path, init=False)
+    yield c
+    c.close()
+
+
+@pytest.fixture
+def server(conn):
+    sid = conn.execute("INSERT INTO servers(name, ip, host_key) VALUES ('web1','192.0.2.10',?)", (HK,)).lastrowid
+    conn.execute("INSERT INTO services(server_id,name,grp,kind,target,monitored) VALUES (?,?,?,?,?,1)",
+                 (sid, "nginx", "Website", "systemd", "nginx"))
+    conn.execute("INSERT INTO services(server_id,name,grp,kind,target,monitored) VALUES (?,?,?,?,?,1)",
+                 (sid, "db", "Database", "docker", "db"))
+    conn.commit()
+    return sid
+
+
+def svc_id(conn, name):
+    return conn.execute("SELECT id FROM services WHERE name = ?", (name,)).fetchone()[0]
+
+
+def test_startup_writes_settings_and_health(app, client, conn):
+    assert client.get("/health").json() == {"ok": True}
+    s = dict(conn.execute("SELECT key, value FROM settings").fetchall())
+    assert s["tls_fingerprint"] == "ab" * 32 and s["ssh_pubkey"] == PUB
+    assert app.state.db_path
+
+
+def test_get_conn_requires_db_path():
+    app = FastAPI()
+    app.include_router(auth.router)
+    c = TestClient(app, base_url="https://testserver", raise_server_exceptions=True)
+    c.headers["X-CSRF"] = c.get("/api/csrf").json()["csrf"]
+    with pytest.raises(RuntimeError, match="db_path"):
+        c.post("/api/login", json={"password": "x"})
+
+
+def test_requires_login(client):
+    for method, url in (("get", "/api/status"), ("get", "/api/groups"), ("get", "/api/audit"),
+                        ("post", "/api/servers"), ("delete", "/api/servers/1"),
+                        ("post", "/api/restart/1"), ("post", "/api/services"),
+                        ("patch", "/api/services/1"), ("put", "/api/groups"),
+                        ("post", "/api/servers/1/rejoin"), ("post", "/api/servers/1/allow-restart"),
+                        ("get", "/api/servers/1/uninstall-command")):
+        assert getattr(client, method)(url).status_code == 401, url
+
+
+def test_csrf_required_on_writes(admin):
+    h = admin.headers.pop("X-CSRF")
+    assert admin.post("/api/servers", json={"name": "web1"}).status_code == 403
+    admin.headers["X-CSRF"] = h
+
+
+def test_status_pending_and_results(admin, conn, server):
+    r = admin.get("/api/status").json()
+    by = {s["name"]: s for s in r["services"]}
+    assert by["nginx"]["ok"] is None and by["nginx"]["detail"] == "pending" and by["nginx"]["server"] == "web1"
+    g = {x["name"]: x for x in r["groups"]}
+    assert g["Website"]["state"] == "pending" and g["Backups"]["state"] == "empty"
+    conn.execute("INSERT INTO results VALUES (?, '2026-11-30T10:00:00Z', 1, 'active')", (svc_id(conn, "nginx"),))
+    conn.commit()
+    r = admin.get("/api/status").json()
+    assert {x["name"]: x for x in r["groups"]}["Website"]["state"] == "ok"
+    assert {s["name"]: s for s in r["services"]}["nginx"]["ok"] is True
+
+
+def test_create_server_and_rejoin(admin, conn):
+    r = admin.post("/api/servers", json={"name": "web1"})
+    assert r.status_code == 200
+    j = r.json()
+    assert "/join/" in j["command"] and j["server_id"]
+    assert admin.post("/api/servers", json={"name": "  "}).status_code == 422
+    r2 = admin.post(f"/api/servers/{j['server_id']}/rejoin")
+    assert r2.status_code == 200 and r2.json()["command"] != j["command"]
+    assert admin.post("/api/servers/999/rejoin").status_code == 404
+
+
+def test_delete_server_returns_uninstall(admin, conn, server):
+    r = admin.get(f"/api/servers/{server}/uninstall-command")
+    assert r.status_code == 200
+    r = admin.delete(f"/api/servers/{server}")
+    assert r.status_code == 200
+    cmd = r.json()["uninstall_command"]
+    payload = cmd.split("echo ")[1].split(" |")[0]
+    script = base64.b64decode(payload).decode()
+    assert script == (Path(join.HOST_DIR) / "uninstall.sh").read_text(encoding="utf-8").replace("\r\n", "\n")
+    assert cmd.endswith("| sudo bash")
+    assert conn.execute("SELECT COUNT(*) FROM servers").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM services").fetchone()[0] == 0
+    assert admin.delete(f"/api/servers/{server}").status_code == 404
+    assert conn.execute("SELECT action FROM audit").fetchone()[0] == "delete_server"
+
+
+def test_simple_check_validation(admin, conn):
+    ok = {"name": "Site", "grp": "Website", "kind": "http", "url": "https://example.test/", "contains": "hi"}
+    assert admin.post("/api/services", json=ok).status_code == 200
+    assert admin.post("/api/services", json={"name": "P", "grp": "Website", "kind": "tcp",
+                                             "host": "192.0.2.5", "port": 443}).status_code == 200
+    tcp = {"name": "P", "grp": "Website", "kind": "tcp", "host": "h", "port": 80}
+    bad = [
+        {**ok, "url": "ftp://example.test/"}, {**ok, "url": "javascript:alert(1)"}, {**ok, "url": "http://"},
+        {**ok, "url": None}, {**ok, "grp": "Nope"}, {**ok, "kind": "systemd"}, {**ok, "name": ""},
+        {**tcp, "port": 0}, {**tcp, "port": 65536}, {**tcp, "host": "bad host"},
+        {"name": "P", "grp": "Website", "kind": "tcp", "port": 80},
+    ]
+    for b in bad:
+        assert admin.post("/api/services", json=b).status_code == 422, b
+    assert conn.execute("SELECT COUNT(*) FROM services").fetchone()[0] == 2
+
+
+def test_patch_service(admin, conn, server):
+    n = svc_id(conn, "nginx")
+    assert admin.patch(f"/api/services/{n}", json={"monitored": False, "grp": "Servers"}).status_code == 200
+    row = conn.execute("SELECT monitored, grp FROM services WHERE id = ?", (n,)).fetchone()
+    assert tuple(row) == (0, "Servers")
+    assert admin.patch(f"/api/services/{n}", json={"grp": "Nope"}).status_code == 422
+    assert admin.patch(f"/api/services/{n}", json={"name": "other"}).status_code == 422  # ssh names are fixed
+    admin.post("/api/services", json={"name": "Site", "grp": "Website", "kind": "http", "url": "http://a.test/"})
+    pid = svc_id(conn, "Site")
+    assert admin.patch(f"/api/services/{pid}", json={"name": "Home"}).status_code == 200
+    assert admin.patch("/api/services/9999", json={"monitored": True}).status_code == 404
+
+
+def test_allow_restart_command(admin, conn, server):
+    n = svc_id(conn, "nginx")
+    r = admin.post(f"/api/servers/{server}/allow-restart", json={"service_ids": [n]})
+    assert r.status_code == 200 and "/join/" in r.json()["command"]
+    ch = conn.execute("SELECT changes FROM join_codes WHERE purpose='allow_restart'").fetchone()[0]
+    assert '"allow": ["nginx"]' in ch and '"deny": ["db"]' in ch
+    assert admin.post(f"/api/servers/{server}/allow-restart", json={"service_ids": [99999]}).status_code == 422
+    other = conn.execute("INSERT INTO servers(name) VALUES ('o')").lastrowid
+    conn.commit()
+    assert admin.post(f"/api/servers/{other}/allow-restart", json={"service_ids": [n]}).status_code == 422
+
+
+def fake_ctl(monkeypatch, list_rc=0, list_out=LIST_OUT, restart_rc=0, calls=None):
+    def fake(server, command, timeout=15):
+        if calls is not None:
+            calls.append(command)
+        if command == "list":
+            return list_out, "", list_rc
+        return ("restarted" if restart_rc == 0 else "failed"), "", restart_rc
+    monkeypatch.setattr(api, "ssh_ctl", fake)
+
+
+def test_restart_refused_when_host_list_disallows(admin, conn, server, monkeypatch):
+    calls = []
+    fake_ctl(monkeypatch, calls=calls)
+    r = admin.post(f"/api/restart/{svc_id(conn, 'db')}")
+    assert r.status_code == 403
+    assert calls == ["list"]  # restart never sent
+    assert conn.execute("SELECT outcome FROM audit").fetchone()[0] == "refused"
+
+
+def test_restart_audited(admin, conn, server, monkeypatch):
+    calls = []
+    fake_ctl(monkeypatch, calls=calls)
+    r = admin.post(f"/api/restart/{svc_id(conn, 'nginx')}")
+    assert r.status_code == 200 and r.json() == {"ok": True}
+    assert calls == ["list", "restart nginx"]
+    row = conn.execute("SELECT actor, action, target, outcome FROM audit").fetchone()
+    assert tuple(row) == ("admin", "restart", "web1/nginx", "ok")
+    a = admin.get("/api/audit?limit=5").json()
+    assert a[0]["action"] == "restart" and a[0]["outcome"] == "ok" and a[0]["ts"].endswith("Z")
+
+
+@pytest.mark.parametrize("rc,status", [(1, 502), (2, 500), (3, 404), (4, 502), (5, 403), (255, 502)])
+def test_restart_exit_codes(admin, conn, server, monkeypatch, rc, status):
+    fake_ctl(monkeypatch, restart_rc=rc)
+    r = admin.post(f"/api/restart/{svc_id(conn, 'nginx')}")
+    assert r.status_code == status
+    assert conn.execute("SELECT outcome FROM audit").fetchone()[0] == f"failed_{rc}"
+
+
+def test_restart_list_failure_and_bad_targets(admin, conn, server, monkeypatch):
+    fake_ctl(monkeypatch, list_rc=255)
+    assert admin.post(f"/api/restart/{svc_id(conn, 'nginx')}").status_code == 502
+    assert admin.post("/api/restart/9999").status_code == 404
+    admin.post("/api/services", json={"name": "Site", "grp": "Website", "kind": "http", "url": "http://a.test/"})
+    assert admin.post(f"/api/restart/{svc_id(conn, 'Site')}").status_code == 422
+
+
+def test_groups_get_put(admin, conn, server):
+    g = admin.get("/api/groups").json()
+    assert len(g) == 7
+    web = next(x for x in g if x["name"] == "Website")
+    web["name"] = "Public site"
+    web["ok_text"] = "All good."
+    assert admin.put("/api/groups", json=g).status_code == 200
+    assert conn.execute("SELECT grp FROM services WHERE name='nginx'").fetchone()[0] == "Public site"
+    assert conn.execute("SELECT ok_text FROM groups WHERE id=?", (web["id"],)).fetchone()[0] == "All good."
+    dup = admin.get("/api/groups").json()
+    dup[0]["name"] = dup[1]["name"]
+    assert admin.put("/api/groups", json=dup).status_code == 409
+    bad = admin.get("/api/groups").json()
+    bad[0]["id"] = 9999
+    assert admin.put("/api/groups", json=bad).status_code == 422
+
+
+def test_audit_limit(admin, conn):
+    for i in range(5):
+        api.audit(conn, "x", f"t{i}", "ok")
+    assert len(admin.get("/api/audit?limit=3").json()) == 3
+    assert admin.get("/api/audit?limit=0").status_code == 422
+
+
+def test_join_routes_https_only(app):
+    plain = TestClient(app, base_url="http://testserver")
+    assert plain.get("/join/abcdefghijklmnopqrstuvwx/script").status_code == 404
+    assert plain.get("/health").status_code == 200
+    secure = TestClient(app, base_url="https://testserver")
+    assert secure.get("/join/abcdefghijklmnopqrstuvwx/script").status_code == 410

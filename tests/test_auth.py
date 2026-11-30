@@ -15,7 +15,6 @@ def client(conn, tmp_path):
     auth.reset_rate_limits()
     app = FastAPI()
     app.state.db_path = str(tmp_path / "t.db")
-    app.state.conn = conn
     app.include_router(auth.router)
 
     @app.get("/api/secret", dependencies=[Depends(auth.require_admin)])
@@ -141,10 +140,10 @@ def test_tls_key_private_mode(tmp_path):
     assert (tmp_path / "tls" / "key.pem").stat().st_mode & 0o077 == 0
 
 
-def test_require_admin_csrf_dependency(conn):
+def test_require_admin_csrf_dependency(conn, tmp_path):
     auth.reset_rate_limits()
     app = FastAPI()
-    app.state.conn = conn
+    app.state.db_path = str(tmp_path / "t.db")
     app.include_router(auth.router)
 
     @app.post("/api/thing", dependencies=[Depends(auth.require_admin_csrf)])
