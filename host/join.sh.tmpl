@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Church Monitor: connect this server to the dashboard.
+# Creates a limited "churchmon" user, installs the status wrapper and reports what runs here.
+set -euo pipefail
+
+BASE_URL='{BASE_URL}'
+CODE='{CODE}'
+PUBKEY='{PUBKEY}'
+CERT_SHA256='{CERT_SHA256}'
+USER_NAME=churchmon
+WRAPPER=/usr/local/bin/churchmon-ctl
+CONF_DIR=/etc/churchmon
+SUDOERS=/etc/sudoers.d/churchmon
+
+die() { echo "churchmon: $*" >&2; exit 1; }
+
+[ "$(id -u)" -eq 0 ] || die "run this with sudo"
+[ -n "${BASH_VERSION:-}" ] || die "bash is required"
+if ! command -v systemctl >/dev/null 2>&1 || [ ! -d /run/systemd/system ]; then
+  die "this server does not use systemd; it is not supported"
+fi
+for tool in curl openssl sha256sum visudo useradd usermod; do
+  command -v "$tool" >/dev/null 2>&1 || die "missing tool: $tool"
+done
+[ -r /etc/ssh/ssh_host_ed25519_key.pub ] || die "no ed25519 SSH host key found"
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+# --- 1. confirm the dashboard certificate is the one pinned inside this script
+hostport=${BASE_URL#*://}
+hostport=${hostport%%/*}
+host=${hostport%%:*}
+port=443
+case "$hostport" in *:*) port=${hostport##*:} ;; esac
+openssl s_client -connect "$host:$port" -servername "$host" </dev/null 2>/dev/null \
+  | openssl x509 -outform PEM >"$TMP/dash.pem" 2>/dev/null || die "cannot reach the dashboard"
+seen=$(openssl x509 -in "$TMP/dash.pem" -outform DER | sha256sum | cut -d' ' -f1)
+[ "$seen" = "$CERT_SHA256" ] || die "dashboard certificate does not match; stopping"
+
+# --- 2. user, wrapper, units file
+if ! id "$USER_NAME" >/dev/null 2>&1; then
+  useradd --system --create-home --home-dir /var/lib/churchmon --shell /bin/sh "$USER_NAME"
+fi
+usermod -p '*' "$USER_NAME"   # no password, but not locked (sshd refuses locked accounts)
+home=$(getent passwd "$USER_NAME" | cut -d: -f6)
+group=$(id -gn "$USER_NAME")
+
+cat >"$TMP/wrapper" <<'CHURCHMON_WRAPPER_EOF'
+{WRAPPER}
+CHURCHMON_WRAPPER_EOF
+install -m 755 -o root -g root "$TMP/wrapper" "$WRAPPER"
+
+install -d -m 755 -o root -g root "$CONF_DIR"
+
+install -d -m 700 -o "$USER_NAME" -g "$group" "$home/.ssh"
+printf 'restrict,command="%s" %s\n' "$WRAPPER" "$PUBKEY" >"$TMP/authorized_keys"
+install -m 600 -o "$USER_NAME" -g "$group" "$TMP/authorized_keys" "$home/.ssh/authorized_keys"
+
+# --- 3. sudoers: only these four commands; the wrapper limits which names
+systemctl_bin=$(command -v systemctl)
+{
+  echo "$USER_NAME ALL=(root) NOPASSWD: $systemctl_bin is-active *, $systemctl_bin restart *"
+  if docker_bin=$(command -v docker 2>/dev/null); then
+    echo "$USER_NAME ALL=(root) NOPASSWD: $docker_bin inspect *, $docker_bin restart *"
+  fi
+} >"$TMP/sudoers"
+visudo -cf "$TMP/sudoers" >/dev/null || die "generated sudoers file is invalid; nothing installed"
+install -m 440 -o root -g root "$TMP/sudoers" "$SUDOERS"
+
+# --- 4. discover what runs here
+valid() { [[ "$1" =~ ^[A-Za-z0-9_.-]+$ ]]; }
+: >"$TMP/found"
+declare -A seen_names=()
+while read -r unit _; do
+  name=${unit%.service}
+  valid "$name" || continue
+  [ -z "${seen_names[$name]:-}" ] || continue
+  seen_names[$name]=1
+  echo "$name systemd $name" >>"$TMP/found"
+done < <(systemctl list-units --type=service --state=running --no-legend --plain 2>/dev/null || true)
+if command -v docker >/dev/null 2>&1; then
+  while read -r name; do
+    valid "$name" || continue
+    [ -z "${seen_names[$name]:-}" ] || continue
+    seen_names[$name]=1
+    echo "$name docker $name" >>"$TMP/found"
+  done < <(docker ps --format '{{.Names}}' 2>/dev/null || true)
+fi
+ports=$(ss -ltnH 2>/dev/null | awk '{n=split($4,a,":"); p=a[n]; if (p ~ /^[0-9]+$/) print p}' | sort -nu | paste -sd, -)
+
+# units file: keep existing lines (and their restart flags), add newly found names status-only
+if [ -r "$CONF_DIR/units" ]; then cp "$CONF_DIR/units" "$TMP/units"; else : >"$TMP/units"; fi
+while read -r name kind target; do
+  grep -q "^$name " "$TMP/units" || echo "$name $kind $target" >>"$TMP/units"
+done <"$TMP/found"
+install -m 644 -o root -g root "$TMP/units" "$CONF_DIR/units"
+
+# --- 5. report to the dashboard
+ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+[ -n "$ip" ] || die "cannot work out this server's address"
+hostname_clean=$(hostname | tr -cd 'A-Za-z0-9_.-' | cut -c1-60)
+[ -n "$hostname_clean" ] || hostname_clean=server
+host_key=$(awk '{print $1 " " $2}' /etc/ssh/ssh_host_ed25519_key.pub)
+
+{
+  printf '{"hostname":"%s","ip":"%s","host_key":"%s","services":[' "$hostname_clean" "$ip" "$host_key"
+  first=1
+  while read -r name kind target; do
+    [ "$first" -eq 1 ] || printf ','
+    first=0
+    printf '{"name":"%s","kind":"%s","target":"%s"}' "$name" "$kind" "$target"
+  done <"$TMP/found"
+  printf '],"ports":[%s]}' "$ports"
+} >"$TMP/report.json"
+
+curl -fsS --cacert "$TMP/dash.pem" -H 'Content-Type: application/json' \
+  --data-binary @"$TMP/report.json" "$BASE_URL/join/$CODE/report" >/dev/null \
+  || die "the dashboard did not accept the report (the command may have expired)"
+
+echo "Done. Go back to the dashboard and tick the services you want to watch."

@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Church Monitor: change which services the dashboard may restart on this server.
+# Only the named lines of /etc/churchmon/units are edited.
+set -euo pipefail
+
+BASE_URL='{BASE_URL}'
+CODE='{CODE}'
+CERT_SHA256='{CERT_SHA256}'
+CONF=/etc/churchmon/units
+
+die() { echo "churchmon: $*" >&2; exit 1; }
+
+[ "$(id -u)" -eq 0 ] || die "run this with sudo"
+[ -n "${BASH_VERSION:-}" ] || die "bash is required"
+for tool in curl openssl sha256sum awk; do
+  command -v "$tool" >/dev/null 2>&1 || die "missing tool: $tool"
+done
+[ -r "$CONF" ] || die "this server is not set up for Church Monitor"
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+hostport=${BASE_URL#*://}
+hostport=${hostport%%/*}
+host=${hostport%%:*}
+port=443
+case "$hostport" in *:*) port=${hostport##*:} ;; esac
+openssl s_client -connect "$host:$port" -servername "$host" </dev/null 2>/dev/null \
+  | openssl x509 -outform PEM >"$TMP/dash.pem" 2>/dev/null || die "cannot reach the dashboard"
+seen=$(openssl x509 -in "$TMP/dash.pem" -outform DER | sha256sum | cut -d' ' -f1)
+[ "$seen" = "$CERT_SHA256" ] || die "dashboard certificate does not match; stopping"
+
+curl -fsS --cacert "$TMP/dash.pem" "$BASE_URL/join/$CODE/names" >"$TMP/names" \
+  || die "the dashboard did not accept this command (it may have expired)"
+
+# each line is +name (allow restart) or -name (remove restart); anything else is ignored
+: >"$TMP/changes"
+while read -r entry; do
+  case "$entry" in
+    [+-]*)
+      n=${entry#?}
+      if [[ "$n" =~ ^[A-Za-z0-9_.-]+$ ]]; then echo "$entry" >>"$TMP/changes"; fi ;;
+    *) ;;
+  esac
+done <"$TMP/names"
+
+awk '
+  NR == FNR { op[substr($0, 2)] = substr($0, 1, 1); next }
+  ($1 in op) && NF >= 3 {
+    if (op[$1] == "+") print $1, $2, $3, "restart"; else print $1, $2, $3
+    next
+  }
+  { print }
+' "$TMP/changes" "$CONF" >"$TMP/units"
+install -m 644 -o root -g root "$TMP/units" "$CONF"
+
+curl -fsS --cacert "$TMP/dash.pem" -X POST "$BASE_URL/join/$CODE/done" >/dev/null \
+  || die "updated this server, but the dashboard did not confirm"
+
+echo "Done. Restart permissions updated."
