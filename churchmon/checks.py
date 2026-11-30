@@ -5,6 +5,7 @@ host's forced-command wrapper (churchmon-ctl).
 """
 import os
 import re
+import time
 import socket
 import subprocess
 import tempfile
@@ -16,7 +17,11 @@ SSH_USER = "churchmon"
 NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 SSH_EXPECT = {"systemd": "active", "docker": "true"}
 IDENTITY_MARKERS = ("REMOTE HOST IDENTIFICATION HAS CHANGED", "Host key verification failed")
-HTTP_TIMEOUT = 6
+HTTP_TIMEOUT = 5          # per phase (connect/read)
+HTTP_DEADLINE = 10        # wall clock for the whole request
+HTTP_MAX_BODY = 256 * 1024
+DETAIL_MAX = 200
+BAD_CHARS = re.compile(r"\s")
 TCP_TIMEOUT = 5
 SSH_TIMEOUT = 15
 
@@ -27,17 +32,27 @@ def ssh_key_path() -> str:
 
 def check_http(svc) -> tuple[bool, str]:
     """2xx and, if set, the body contains the marker (case-insensitive)."""
+    deadline = time.monotonic() + HTTP_DEADLINE
     try:
-        r = httpx.get(svc["url"], timeout=HTTP_TIMEOUT, follow_redirects=False,
-                      headers={"Cache-Control": "no-cache"})
+        with httpx.stream("GET", svc["url"], timeout=HTTP_TIMEOUT, follow_redirects=False,
+                          headers={"Cache-Control": "no-cache"}) as r:
+            status_code = r.status_code
+            body = b""
+            if 200 <= status_code < 300 and svc["contains"]:
+                for chunk in r.iter_bytes():
+                    body += chunk
+                    if len(body) >= HTTP_MAX_BODY:
+                        break
+                    if time.monotonic() > deadline:
+                        return False, "timeout"
     except httpx.HTTPError as e:
         return False, type(e).__name__
-    if not 200 <= r.status_code < 300:
-        return False, f"HTTP {r.status_code}"
+    if not 200 <= status_code < 300:
+        return False, f"HTTP {status_code}"
     needle = svc["contains"]
-    if needle and needle.lower() not in r.text.lower():
+    if needle and needle.lower() not in body.decode("utf-8", errors="replace").lower():
         return False, f"body does not contain '{needle}'"
-    return True, f"HTTP {r.status_code}"
+    return True, f"HTTP {status_code}"
 
 
 def check_tcp(svc) -> tuple[bool, str]:
@@ -55,17 +70,20 @@ def ssh_ctl(server, command: str, timeout: int = SSH_TIMEOUT) -> tuple[str, str,
     The host key pinned in servers.host_key is the only trust anchor.
     """
     if not server or not server["ip"] or not server["host_key"]:
-        return "", "server not pinned", 255
+        return "", "not_pinned", 255
+    key = server["host_key"].strip()
+    if BAD_CHARS.search(server["ip"]) or any(c in key for c in (chr(10), chr(13))):
+        raise ValueError("invalid server address")
     action, _, name = command.partition(" ")
     if action not in ("status", "restart", "list") or (action == "list") != (name == "") \
-            or (name and not NAME_RE.match(name)):
+            or (name and not NAME_RE.fullmatch(name)):
         raise ValueError("invalid ssh command")
     fd, known = tempfile.mkstemp(prefix="churchmon-kh-")  # mode 0600
     try:
         with os.fdopen(fd, "w") as f:
-            f.write(f"{server['ip']} {server['host_key'].strip()}\n")
+            f.write(f"{server['ip']} {key}\n")
         cmd = [
-            "ssh", "-i", ssh_key_path(),
+            "ssh", "-F", os.devnull, "-i", ssh_key_path(), "-o", "IdentitiesOnly=yes",
             "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
             "-o", "StrictHostKeyChecking=yes",
             "-o", f"UserKnownHostsFile={known}",
@@ -73,7 +91,8 @@ def ssh_ctl(server, command: str, timeout: int = SSH_TIMEOUT) -> tuple[str, str,
             f"{SSH_USER}@{server['ip']}", command,
         ]
         try:
-            p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            p = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                               stdin=subprocess.DEVNULL, timeout=timeout)
         except (subprocess.TimeoutExpired, OSError) as e:
             return "", type(e).__name__, 255
         return p.stdout.strip(), p.stderr.strip(), p.returncode
@@ -87,9 +106,14 @@ def ssh_ctl(server, command: str, timeout: int = SSH_TIMEOUT) -> tuple[str, str,
 def check_ssh(svc, server) -> tuple[bool, str]:
     # services.target holds the remote name (first column of the host's units file).
     name = svc["target"] or ""
-    if not NAME_RE.match(name):
+    if not NAME_RE.fullmatch(name):
         return False, "invalid_service_name"
-    out, err, rc = ssh_ctl(server, f"status {name}")
+    try:
+        out, err, rc = ssh_ctl(server, f"status {name}")
+    except ValueError:
+        return False, "invalid_server"
+    if err == "not_pinned":
+        return False, "not_pinned"
     if any(m in err for m in IDENTITY_MARKERS):
         return False, "identity_changed"
     if rc == 3:
@@ -104,6 +128,11 @@ def check_ssh(svc, server) -> tuple[bool, str]:
 
 
 def run_check(svc, server=None) -> tuple[bool, str]:
+    ok, detail = _run_check(svc, server)
+    return ok, detail[:DETAIL_MAX]
+
+
+def _run_check(svc, server):
     kind = svc["kind"]
     if kind == "http":
         return check_http(svc)

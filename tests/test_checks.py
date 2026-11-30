@@ -135,7 +135,8 @@ def test_since_streak(conn):
                    ("2026-01-01T00:02:00Z", 1), ("2026-01-01T00:03:00Z", 1)]:
         _put(conn, a, ts, ok, "x")
     st = poller.status(conn)["services"][a]
-    assert st == {"ok": True, "detail": "x", "since": "2026-01-01T00:01:00Z"}
+    assert st == {"ok": True, "detail": "x", "since": "2026-01-01T00:01:00Z",
+                  "ts": "2026-01-01T00:03:00Z"}
 
 
 def test_results_pruned_24h(conn, http_url):
@@ -147,3 +148,50 @@ def test_results_pruned_24h(conn, http_url):
     rows = conn.execute("SELECT ts FROM results WHERE service_id=?", (a,)).fetchall()
     assert len(rows) == 2  # old pruned; recent + new kept
     assert all(r["ts"] >= (now - timedelta(hours=2)).strftime(poller.TS_FMT) for r in rows)
+
+
+def test_ssh_ctl_rejects_trailing_newline(conn):
+    srv = _server(conn)
+    with pytest.raises(ValueError):
+        checks.ssh_ctl(srv, "status nginx\n")
+    svc = _row(conn, _svc(conn, kind="systemd", target="nginx\n"))
+    assert checks.run_check(svc, srv) == (False, "invalid_service_name")
+
+
+def test_ssh_rejects_newline_in_server_fields(conn, monkeypatch):
+    _fake_ssh(monkeypatch, out="active")
+    cur = conn.execute("INSERT INTO servers(name, ip, host_key) VALUES ('b','192.0.2.2',?)",
+                       ("ssh-ed25519 AAAA\n192.0.2.9 ssh-ed25519 BBBB",))
+    srv = conn.execute("SELECT * FROM servers WHERE id=?", (cur.lastrowid,)).fetchone()
+    svc = _row(conn, _svc(conn, kind="systemd", target="nginx"))
+    assert checks.run_check(svc, srv) == (False, "invalid_server")
+    assert checks.run_check(svc, None) == (False, "not_pinned")
+
+
+def test_status_pending(conn):
+    a, b = _svc(conn, "a", "G1"), _svc(conn, "b", "G2")
+    c, d = _svc(conn, "c", "G2"), _svc(conn, "d", "G3", monitored=0)
+    _put(conn, c, "2026-01-01T00:00:00Z", 0)
+    st = poller.status(conn)
+    assert st["services"][a] == {"ok": None, "detail": "pending", "since": None, "ts": None}
+    assert d not in st["services"]
+    assert st["groups"] == {"G1": "pending", "G2": "bad"}
+
+
+def test_run_once_deadline_records_timeout(conn, monkeypatch):
+    a = _svc(conn)
+    gate = threading.Event()
+    monkeypatch.setattr(checks, "run_check", lambda svc, server: (gate.wait(5), "x"))
+    monkeypatch.setattr(poller, "CHECK_DEADLINE", 0.2)
+    try:
+        poller.run_once(conn)
+    finally:
+        gate.set()
+    row = conn.execute("SELECT ok, detail FROM results WHERE service_id=?", (a,)).fetchone()
+    assert (row["ok"], row["detail"]) == (0, "timeout")
+
+
+def test_http_body_capped_and_detail_capped(conn, monkeypatch):
+    svc = _row(conn, _svc(conn, url="http://127.0.0.1:1/", contains="x"))
+    monkeypatch.setattr(checks, "_run_check", lambda s, sv: (False, "e" * 500))
+    assert len(checks.run_check(svc, None)[1]) == checks.DETAIL_MAX

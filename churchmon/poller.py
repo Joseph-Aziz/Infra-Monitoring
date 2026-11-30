@@ -1,11 +1,15 @@
 """Poller: runs checks concurrently, stores results, computes status."""
+import logging
 import threading
-from concurrent.futures import ThreadPoolExecutor
+import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from datetime import datetime, timedelta, timezone
 
 from . import checks, db
 
 MAX_WORKERS = 10
+CHECK_DEADLINE = 45  # seconds for a whole cycle; stragglers are recorded as timeout
+log = logging.getLogger(__name__)
 RETENTION = timedelta(hours=24)
 TS_FMT = "%Y-%m-%dT%H:%M:%SZ"  # UTC, lexicographically sortable
 
@@ -26,9 +30,19 @@ def run_once(conn, now: datetime | None = None) -> None:
     now = now or datetime.now(timezone.utc)
     svcs = conn.execute("SELECT * FROM services WHERE monitored = 1").fetchall()
     servers = {r["id"]: r for r in conn.execute("SELECT * FROM servers")}
-    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+    pool = ThreadPoolExecutor(max_workers=MAX_WORKERS)
+    try:
         futs = [(s, pool.submit(_safe_check, s, servers.get(s["server_id"]))) for s in svcs]
-        done = [(s["id"], *f.result()) for s, f in futs]
+        end = time.monotonic() + CHECK_DEADLINE
+        done = []
+        for s, f in futs:
+            try:
+                ok, detail = f.result(timeout=max(0.0, end - time.monotonic()))
+            except FutureTimeout:
+                ok, detail = False, "timeout"
+            done.append((s["id"], ok, detail))
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     ts = _ts(now)
     conn.executemany("INSERT INTO results(service_id, ts, ok, detail) VALUES (?, ?, ?, ?)",
                      [(sid, ts, int(ok), detail) for sid, ok, detail in done])
@@ -45,32 +59,39 @@ def loop(db_path: str, interval: int = 60, stop: threading.Event | None = None) 
             try:
                 run_once(conn)
             except Exception:
-                pass  # keep polling; next cycle retries
+                log.exception("poll cycle failed")  # keep polling; next cycle retries
             stop.wait(interval)
     finally:
         conn.close()
 
 
 def status(conn) -> dict:
-    """{"services": {id: {ok, detail, since}}, "groups": {name: ok|warn|bad}}.
+    """{"services": {id: {ok, detail, since, ts}}, "groups": {name: state}}.
 
-    since = ts of the first result in the current streak of the latest state.
-    Services with no results yet are omitted.
+    since = ts of the first result in the current streak of the latest state;
+    ts = latest check time. A monitored service with no results is pending
+    (ok None). Group state: pending if all members pending, else worst-of the
+    non-pending members (ok all ok, bad all down, warn some down).
     """
     services, members = {}, {}
     for s in conn.execute("SELECT id, grp FROM services WHERE monitored = 1"):
         rows = conn.execute("SELECT ts, ok, detail FROM results WHERE service_id = ? "
                             "ORDER BY ts DESC, rowid DESC", (s["id"],)).fetchall()
         if not rows:
+            services[s["id"]] = {"ok": None, "detail": "pending", "since": None, "ts": None}
+            members.setdefault(s["grp"], []).append(None)
             continue
         since = rows[0]["ts"]
         for r in rows:
             if r["ok"] != rows[0]["ok"]:
                 break
             since = r["ts"]
-        services[s["id"]] = {"ok": bool(rows[0]["ok"]), "detail": rows[0]["detail"], "since": since}
+        services[s["id"]] = {"ok": bool(rows[0]["ok"]), "detail": rows[0]["detail"],
+                             "since": since, "ts": rows[0]["ts"]}
         members.setdefault(s["grp"], []).append(bool(rows[0]["ok"]))
     groups = {}
     for g, oks in members.items():
-        groups[g] = "ok" if all(oks) else ("bad" if not any(oks) else "warn")
+        oks = [o for o in oks if o is not None]
+        groups[g] = ("pending" if not oks else "ok" if all(oks)
+                     else "bad" if not any(oks) else "warn")
     return {"services": services, "groups": groups}
