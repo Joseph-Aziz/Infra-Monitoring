@@ -272,7 +272,7 @@ def test_status_history_and_servers(admin, conn, server):
     hist = {s["name"]: s for s in r["services"]}["nginx"]["history"]
     assert [h["ok"] for h in hist] == [False, True] and set(hist[0]) == {"ts", "ok"}
     assert {s["name"]: s for s in r["services"]}["db"]["history"] == []
-    assert {"id": empty, "name": "fresh", "host": None} in r["servers"] and len(r["servers"]) == 2
+    assert {"id": empty, "name": "fresh", "host": None, "reviewed": False} in r["servers"] and len(r["servers"]) == 2
     assert {x["name"]: x for x in r["servers"]}["web1"]["host"] == "192.0.2.10"
 
 
@@ -340,3 +340,48 @@ def test_uvicorn_configs_ignore_proxy_headers(app, tmp_path):
     assert https.proxy_headers is False and http.proxy_headers is False
     assert https.ssl_certfile and not http.ssl_certfile
     assert (https.port, http.port) == (8443, 8080)
+
+
+def test_review_server_saves_selection_and_flags(admin, conn, server):
+    n, d = svc_id(conn, "nginx"), svc_id(conn, "db")
+    conn.execute("UPDATE services SET monitored = 0")
+    conn.commit()
+    sv = admin.get("/api/status").json()
+    assert sv["servers"][0]["reviewed"] is False
+    flags = {s["name"]: s["suggested"] for s in sv["services"]}
+    assert flags == {"nginx": True, "db": False}
+    r = admin.post(f"/api/servers/{server}/review",
+                   json={"services": [{"id": n, "monitored": True, "grp": "Website"},
+                                      {"id": d, "monitored": False}]})
+    assert r.status_code == 200
+    rows = {r["name"]: (r["monitored"], r["grp"]) for r in conn.execute("SELECT name, monitored, grp FROM services")}
+    assert rows == {"nginx": (1, "Website"), "db": (0, "Database")}
+    assert admin.get("/api/status").json()["servers"][0]["reviewed"] is True
+
+
+def test_review_server_validation_and_dismiss(admin, conn, server):
+    n = svc_id(conn, "nginx")
+    assert admin.post("/api/servers/999/review", json={}).status_code == 404
+    assert admin.post(f"/api/servers/{server}/review",
+                      json={"services": [{"id": n, "monitored": True, "grp": "Nope"}]}).status_code == 422
+    assert admin.post(f"/api/servers/{server}/review",
+                      json={"services": [{"id": 9999, "monitored": True}]}).status_code == 404
+    assert conn.execute("SELECT reviewed FROM servers").fetchone()[0] == 0  # failed saves do not flag
+    assert admin.post(f"/api/servers/{server}/review", json={}).status_code == 200  # dismiss
+    assert conn.execute("SELECT reviewed FROM servers").fetchone()[0] == 1
+    assert conn.execute("SELECT monitored FROM services WHERE id = ?", (n,)).fetchone()[0] == 1
+
+
+def test_reviewed_migration_marks_existing_servers(tmp_path):
+    import sqlite3
+    from churchmon import db
+    path = str(tmp_path / "old.db")
+    raw = sqlite3.connect(path)
+    raw.execute("CREATE TABLE servers (id INTEGER PRIMARY KEY, name TEXT NOT NULL, ip TEXT, host_key TEXT, created_at TEXT)")
+    raw.execute("INSERT INTO servers(name) VALUES ('old')")
+    raw.commit()
+    raw.close()
+    c = db.connect(path)
+    assert c.execute("SELECT reviewed FROM servers").fetchone()[0] == 1
+    c.execute("INSERT INTO servers(name) VALUES ('new')")
+    assert c.execute("SELECT reviewed FROM servers WHERE name = 'new'").fetchone()[0] == 0

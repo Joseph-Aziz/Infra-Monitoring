@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS servers (
     name TEXT NOT NULL,
     ip TEXT,
     host_key TEXT,
-    created_at TEXT
+    created_at TEXT,
+    reviewed INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS services (
     id INTEGER PRIMARY KEY,
@@ -92,6 +93,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
     for col in ("changes", "base_url"):
         if col not in cols:
             conn.execute(f"ALTER TABLE join_codes ADD COLUMN {col} TEXT")
+    scols = {r[1] for r in conn.execute("PRAGMA table_info(servers)")}
+    if "reviewed" not in scols:
+        conn.execute("ALTER TABLE servers ADD COLUMN reviewed INTEGER NOT NULL DEFAULT 0")
+        conn.execute("UPDATE servers SET reviewed = 1")  # servers set up before the picker popup
 
 
 def connect(path: str, init: bool = True) -> sqlite3.Connection:

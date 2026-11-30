@@ -25,6 +25,13 @@ def _rule(kind: str, name: str, port: int | None) -> str:
     return "Containers" if kind == "docker" else "Servers"
 
 
+def is_known(name: str, port: int | None = None) -> bool:
+    """True when a name or port rule matches (not just the kind fallback): worth pre-selecting."""
+    n = (name or "").lower()
+    return (any(w in n for words, _ in _NAME_RULES for w in words)
+            or any(port in ports for ports, _ in _PORT_RULES))
+
+
 def suggest_group(conn: sqlite3.Connection, kind: str, name: str, port: int | None = None) -> str | None:
     """Group name for a service; name beats port beats kind. Only returns an existing group,
     falling back to the first group by order (None if there are no groups)."""

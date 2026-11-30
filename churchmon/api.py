@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from churchmon import join, poller
+from churchmon import classify, join, poller
 from churchmon.auth import get_conn, require_admin_csrf
 from churchmon.checks import NAME_RE, ssh_ctl
 
@@ -100,7 +100,7 @@ def _uninstall_command() -> str:
 @router.get("/status")
 def get_status(conn: sqlite3.Connection = Depends(get_conn)):
     st = poller.status(conn)
-    srows = conn.execute("SELECT id, name, ip FROM servers").fetchall()
+    srows = conn.execute("SELECT id, name, ip, reviewed FROM servers").fetchall()
     servers = {r["id"]: r["name"] for r in srows}
     cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime(TS_FMT)
     hist: dict[int, list] = {}
@@ -113,7 +113,8 @@ def get_status(conn: sqlite3.Connection = Depends(get_conn)):
         services.append({
             "id": s["id"], "server_id": s["server_id"], "server": servers.get(s["server_id"]),
             "name": s["name"], "grp": s["grp"], "kind": s["kind"],
-            "monitored": bool(s["monitored"]), "restart_allowed": bool(s["restart_allowed"]),
+            "monitored": bool(s["monitored"]), "suggested": classify.is_known(s["name"], s["port"]),
+            "restart_allowed": bool(s["restart_allowed"]),
             "ok": res["ok"], "detail": res["detail"], "since": res["since"], "ts": res["ts"],
             "history": hist.get(s["id"], []),
         })
@@ -122,7 +123,8 @@ def get_status(conn: sqlite3.Connection = Depends(get_conn)):
                "state": st["groups"].get(g["name"], "empty")}
               for g in conn.execute("SELECT * FROM groups ORDER BY ord, id")]
     return {"groups": groups, "services": services,
-            "servers": [{"id": r["id"], "name": r["name"], "host": r["ip"]} for r in srows]}
+            "servers": [{"id": r["id"], "name": r["name"], "host": r["ip"], "reviewed": bool(r["reviewed"])}
+                        for r in srows]}
 
 
 # ---- servers --------------------------------------------------------------
@@ -233,6 +235,40 @@ def create_service(body: ServiceIn, conn: sqlite3.Connection = Depends(get_conn)
     conn.commit()
     audit(conn, "create_service", name, "ok")
     return {"id": sid}
+
+
+class SelectionItem(BaseModel):
+    id: int
+    monitored: bool
+    grp: str | None = None
+
+
+class SelectionIn(BaseModel):
+    services: list[SelectionItem] = Field(default_factory=list, max_length=2000)
+
+
+@router.post("/servers/{server_id}/review")
+def review_server(server_id: int, body: SelectionIn | None = None,
+                  conn: sqlite3.Connection = Depends(get_conn)):
+    """Save the service picker (monitored + group per service) and mark the server reviewed.
+    An empty/absent body just dismisses the picker."""
+    server = _server_or_404(conn, server_id)
+    items = body.services if body else []
+    groups = _group_names(conn)
+    first = conn.execute("SELECT name FROM groups ORDER BY ord, id LIMIT 1").fetchone()
+    mine = {r["id"]: r for r in conn.execute("SELECT id, grp FROM services WHERE server_id = ?", (server_id,))}
+    for it in items:
+        if it.id not in mine:
+            raise HTTPException(404, "Service not found")
+        if it.grp is not None and it.grp not in groups:
+            raise HTTPException(422, "Unknown group")
+    for it in items:
+        grp = it.grp or mine[it.id]["grp"] or (first["name"] if first else None)
+        conn.execute("UPDATE services SET monitored = ?, grp = ? WHERE id = ?", (int(it.monitored), grp, it.id))
+    conn.execute("UPDATE servers SET reviewed = 1 WHERE id = ?", (server_id,))
+    conn.commit()
+    audit(conn, "review_server", server["name"], "ok")
+    return {"ok": True}
 
 
 class ServicePatch(BaseModel):

@@ -130,6 +130,8 @@ function fmtTime(ts) {
 function dialog(build) {
   const dlg = $("dlg");
   dlg.replaceChildren();
+  dlg.className = "";
+  dlg.removeAttribute("aria-labelledby");
   const close = () => { if (dlg.open) dlg.close(); };
   dlg.append(...build(close));
   dlg.showModal();
@@ -472,6 +474,7 @@ async function pageOverview(main) {
       return;
     }
     holder.replaceChildren(overviewBody(st, refresh));
+    maybeOpenPicker(st);
   };
   await refresh();
   stopTimer();
@@ -531,7 +534,7 @@ function overviewBody(st, refresh) {
       pill("", loose.length + " " + t("services")))));
   }
   wrap.append(grid, h("div", { class: "card" }, h("h3", { text: t("servicesTitle") }),
-    servicesTable(st.services, st.groups, refresh)));
+    servicesTable(monitored, st.groups, refresh)));
   return wrap;
 }
 
@@ -541,13 +544,16 @@ async function pageServers(main) {
   const st = await guard(() => api("GET", "/api/status"));
   if (!st) return;
   main.append(h("div", { class: "head" }, h("h2", { text: t("navServers") })));
+  maybeOpenPicker(st);
   if (!st.servers.length) { main.append(h("p", { class: "muted", text: t("noServers") })); return; }
   const rows = st.servers.map((sv) => {
     const x = serverStats(st, sv);
     return h("tr", {}, h("td", {}, h("b", { text: sv.name })), h("td", { text: sv.host || "" }), h("td", { text: String(x.total) }),
       h("td", { text: String(x.up) }), h("td", { text: String(x.down) }),
       h("td", {}, pill(x.cls, t(x.key))),
-      h("td", {}, h("button", { class: "btn secondary small", text: t("open"), onclick: () => go("server", sv.id) })));
+      h("td", {}, h("div", { class: "rowbtns" },
+        h("button", { class: "btn secondary small", text: t("open"), onclick: () => go("server", sv.id) }),
+        h("button", { class: "btn secondary small", text: t("chooseServices"), onclick: () => openPicker(sv.id) }))));
   });
   main.append(h("div", { class: "card" }, h("div", { class: "tablewrap" }, h("table", {},
     h("thead", {}, h("tr", {},
@@ -568,10 +574,12 @@ async function pageServer(main) {
   if (!st) return;
   const sv = st.servers.find((x) => x.id === id);
   if (!sv) { go("servers"); return; }
-  const list = st.services.filter((s) => s.server_id === id);
+  const list = st.services.filter((s) => s.server_id === id && s.monitored);
   const refresh = () => render();
-  main.append(h("div", { class: "head" }, h("h2", { text: t("serverTitle") + ": " + sv.name })),
-    h("div", { class: "card mb" }, servicesTable(list, st.groups, refresh)));
+  main.append(h("div", { class: "head" }, h("h2", { text: t("serverTitle") + ": " + sv.name }),
+      h("button", { class: "btn", text: t("chooseServices"), onclick: () => openPicker(id) })),
+    h("div", { class: "card mb" }, list.length ? servicesTable(list, st.groups, refresh)
+      : h("p", { class: "muted", i18n: "noneMonitored" })));
 
   const output = h("div");
   const ssh = list.filter((s) => s.kind === "systemd" || s.kind === "docker");
@@ -652,40 +660,134 @@ function waitForReport(serverId) {
     const found = st.services.filter((s) => s.server_id === serverId);
     if (!found.length) return;
     stopTimer();
-    box.replaceChildren(h("p", { i18n: "discovered" }));
-    const groups = await guard(() => api("GET", "/api/groups"));
-    if (!groups) return;
-    const heads = [["systemd", "kindHeadSystemd"], ["docker", "kindHeadDocker"], ["tcp", "kindHeadPorts"]];
-    for (const [kind, key] of heads) {
-      const list = found.filter((s) => s.kind === kind);
-      if (!list.length) continue;
-      const boxes = [];
-      box.append(h("div", { class: "head" }, h("h4", { i18n: key }),
-        h("button", { class: "btn secondary small", i18n: "watchAll", onclick: () => {
-          for (const c of boxes) if (!c.checked) { c.checked = true; c.dispatchEvent(new Event("change")); }
-        } })));
-      for (const s of list) {
-        const watch = h("input", { type: "checkbox", "aria-label": t("watch") + " " + s.name });
-        const pick = h("select", { "aria-label": s.name });
-        for (const g of groups) pick.append(h("option", { value: g.name, text: g.name }));
-        pick.value = groups.some((g) => g.name === s.grp) ? s.grp : (groups[0] ? groups[0].name : "");
-        boxes.push(watch);
-        watch.addEventListener("change", () => guard(async () => {
-          await api("PATCH", "/api/services/" + s.id, watch.checked ? { monitored: true, grp: pick.value } : { monitored: false });
-          toast(t("saved"));
-        }));
-        pick.addEventListener("change", () => guard(async () => {
-          await api("PATCH", "/api/services/" + s.id, { grp: pick.value });
-          toast(t("saved"));
-        }));
-        box.append(h("label", {}, watch, h("span", { text: " " + s.name + " " }), pick));
-      }
-    }
-    box.append(h("button", { class: "btn", i18n: "finish", onclick: () => go("overview") }));
+    box.replaceChildren(h("p", { i18n: "discovered" }),
+      h("button", { class: "btn", i18n: "chooseServices", onclick: () => openPicker(serverId) }));
+    maybeOpenPicker(st);
   };
   stopTimer();
   timer = setInterval(poll, 3000);
   return box;
+}
+
+// ---- service picker popup ---------------------------------------------------------
+
+const pickerSeen = new Set(); // servers whose popup was already shown automatically this session
+let pickerOpen = false;
+
+function maybeOpenPicker(st) {
+  if (pickerOpen || $("dlg").open) return;
+  const sv = st.servers.find((x) => !x.reviewed && !pickerSeen.has(x.id)
+    && st.services.some((s) => s.server_id === x.id));
+  if (sv) openPicker(sv.id);
+}
+
+async function openPicker(serverId) {
+  if (pickerOpen) return;
+  pickerSeen.add(serverId);
+  pickerOpen = true;
+  try {
+    const st = await guard(() => api("GET", "/api/status"));
+    const groups = st && await guard(() => api("GET", "/api/groups"));
+    const sv = st && st.servers.find((x) => x.id === serverId);
+    if (!sv || !groups) { pickerOpen = false; return; }
+    showPicker(sv, st.services.filter((s) => s.server_id === serverId), groups);
+  } catch (e) { pickerOpen = false; throw e; }
+}
+
+function showPicker(sv, list, groups) {
+  const KINDS = [["systemd", "kindHeadSystemd"], ["docker", "kindHeadDocker"], ["tcp", "kindHeadPorts"]];
+  const firstGroup = groups[0] ? groups[0].name : "";
+  const rows = []; // {s, kind, check, pick, el}
+  const sections = [];
+  const total = h("span", { class: "muted", "aria-live": "polite" });
+  const search = h("input", { type: "search", "aria-label": t("searchServices"), placeholder: t("searchServices") });
+  const none = h("p", { class: "muted hidden", i18n: "noMatch" });
+  const dlg = $("dlg");
+  let done = false;
+
+  const visible = (r) => !r.el.classList.contains("hidden");
+  const update = () => {
+    for (const r of rows) r.el.classList.toggle("on", r.check.checked);
+    for (const sec of sections) {
+      const mine = rows.filter((r) => r.kind === sec.kind);
+      const on = mine.filter((r) => r.check.checked).length;
+      sec.count.textContent = on + "/" + mine.length + " " + t("selected");
+      const vis = mine.filter(visible);
+      sec.el.classList.toggle("hidden", !vis.length);
+      sec.toggle.textContent = vis.length && vis.every((r) => r.check.checked) ? t("selectNone") : t("selectAll");
+    }
+    total.textContent = rows.filter((r) => r.check.checked).length + " " + t("selected");
+    none.classList.toggle("hidden", rows.some(visible));
+  };
+  search.addEventListener("input", () => {
+    const q = search.value.trim().toLowerCase();
+    for (const r of rows) r.el.classList.toggle("hidden", !!q && !r.s.name.toLowerCase().includes(q));
+    update();
+  });
+
+  const body = h("div", { class: "pk-body" });
+  for (const [kind, key] of KINDS) {
+    const items = list.filter((s) => s.kind === kind);
+    if (!items.length) continue;
+    const count = h("span", { class: "muted" });
+    const toggle = h("button", { class: "btn secondary small" });
+    const el = h("section", { class: "pk-sec", "aria-label": t(key) });
+    sections.push({ kind, el, count, toggle });
+    toggle.addEventListener("click", () => {
+      const vis = rows.filter((r) => r.kind === kind && visible(r));
+      const all = vis.every((r) => r.check.checked);
+      for (const r of vis) r.check.checked = !all;
+      update();
+    });
+    el.append(h("div", { class: "pk-head" }, h("h4", { i18n: key }), count, toggle));
+    for (const s of items) {
+      const check = h("input", { type: "checkbox", id: "pk-" + s.id });
+      check.checked = s.monitored || (!sv.reviewed && !!s.suggested);
+      const pick = h("select", { class: "small", "aria-label": t("moveTo") + ": " + s.name });
+      for (const g of groups) pick.append(h("option", { value: g.name, text: g.name }));
+      pick.value = groups.some((g) => g.name === s.grp) ? s.grp : firstGroup;
+      const card = h("div", { class: "pk-row" },
+        h("label", { class: "pk-name", for: "pk-" + s.id }, check, h("span", { text: s.name })), pick);
+      check.addEventListener("change", update);
+      rows.push({ s, kind, check, pick, el: card });
+      el.append(card);
+    }
+    body.append(el);
+  }
+  body.append(none);
+
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    const payload = save
+      ? { services: rows.map((r) => ({ id: r.s.id, monitored: r.check.checked, grp: r.pick.value || null })) } : {};
+    const r = await guard(() => api("POST", "/api/servers/" + sv.id + "/review", payload));
+    if (save && !r) { done = false; return; } // save failed: keep the popup open to retry
+    if (save) toast(t("saved"));
+    if (dlg.open) dlg.close();
+    render();
+  };
+
+  dialog(() => {
+    dlg.className = "wide";
+    dlg.setAttribute("aria-labelledby", "pk-title");
+    return [
+      h("h3", { id: "pk-title", text: t("pickerTitle") + ": " + sv.name }),
+      h("p", { class: "muted", i18n: "pickerHelp" }),
+      search, body,
+      h("div", { class: "pk-foot" }, total,
+        h("menu", {},
+          h("button", { class: "btn secondary", i18n: "cancel", onclick: () => finish(false) }),
+          h("button", { class: "btn", i18n: "save", onclick: () => finish(true) }))),
+    ];
+  });
+  // Esc or backdrop close: treat as dismissed so the popup does not nag again
+  dlg.addEventListener("close", () => {
+    pickerOpen = false;
+    if (!done) { done = true; api("POST", "/api/servers/" + sv.id + "/review", {}).then(() => render(), () => {}); }
+  }, { once: true });
+  update();
+  search.focus();
 }
 
 // ---- add check -----------------------------------------------------------------------

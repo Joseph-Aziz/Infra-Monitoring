@@ -93,17 +93,34 @@ def test_boot_short_circuits_on_http_before_api_call():
     assert "httpNotice()" in body[guard:body.index('api("GET"')] and "return" in body[guard:body.index('api("GET"')]
 
 
-def test_overview_has_not_sorted_card_and_picker_uses_groups():
+def test_overview_has_not_sorted_card_and_dashboard_lists_monitored_only():
     js = (UI / "app.js").read_text(encoding="utf-8")
     body = js.split("function overviewBody")[1].split("// ---- servers")[0]
-    assert 't("notSorted")' in body and "st.groups.some" in body and "servicesTable(st.services, st.groups, refresh)" in body
+    assert 't("notSorted")' in body and "st.groups.some" in body and "servicesTable(monitored, st.groups, refresh)" in body
     assert "serviceRow(s, groups, refresh)" in js.split("function servicesTable")[1].split("function bar")[0]
-    wait = js.split("function waitForReport")[1].split("// ---- add check")[0]
-    assert "dontWatch" not in wait and "monitored: true, grp: pick.value" in wait and "monitored: false" in wait
-    assert 'type: "checkbox"' in wait and "s.grp" in wait and '"watchAll"' in wait and "{ grp: pick.value }" in wait
     assert '"colHost"' in js.split("async function pageServers")[1].split("async function doRejoin")[0]
     en = _dict_keys("en")
-    assert {"watch", "watchAll", "colHost", "notSorted", "kindHeadSystemd", "kindHeadDocker", "kindHeadPorts"} <= en
+    assert {"colHost", "notSorted", "kindHeadSystemd", "kindHeadDocker", "kindHeadPorts"} <= en
+
+
+def test_service_picker_popup():
+    js = (UI / "app.js").read_text(encoding="utf-8")
+    html = (UI / "index.html").read_text(encoding="utf-8")
+    # join flow ends in the popup; no inline per-service picker any more
+    wait = js.split("function waitForReport")[1].split("// ---- service picker")[0]
+    assert "maybeOpenPicker(st)" in wait and 'type: "checkbox"' not in wait and "watchAll" not in js
+    pk = js.split("function showPicker")[1].split("// ---- add check")[0]
+    assert "s.suggested" in pk and "sv.reviewed" in pk and "/review" in pk
+    assert 'type: "search"' in pk and "aria-labelledby" in pk and 'selectAll' in pk
+    assert "kindHeadSystemd" in pk and "kindHeadDocker" in pk and "kindHeadPorts" in pk
+    # server pages: single button, only monitored services listed
+    server = js.split("async function pageServer(")[1].split("// ---- add server")[0]
+    assert "openPicker(id)" in server and "s.server_id === id && s.monitored" in server
+    assert "openPicker(sv.id)" in js.split("async function pageServers")[1].split("async function doRejoin")[0]
+    assert "dialog.wide" in html and "padding-inline-end" in html
+    en = _dict_keys("en")
+    assert {"chooseServices", "pickerTitle", "pickerHelp", "searchServices", "selected", "selectAll",
+            "selectNone", "noMatch", "noneMonitored"} <= en
 
 
 def test_light_theme_and_dashboard_structure():
