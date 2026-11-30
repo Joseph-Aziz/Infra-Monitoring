@@ -434,9 +434,9 @@ def test_report_prefills_groups_without_overwriting(client, seeded):
     code = join.new_code(seeded, None, "join")
     assert client.post(f"/join/{code}/report", json=REPORT).status_code == 200
     got = {r["name"]: (r["grp"], r["monitored"]) for r in seeded.execute("SELECT * FROM services")}
-    assert got["nginx"] == ("Website", 0)
+    assert got["nginx"] == ("Proxy", 0)
     assert got["db"] == ("Containers", 0)
-    assert got["port-80"] == ("Website", 0)
+    assert got["port-80"] == ("Proxy", 0)
     assert got["port-5432"] == ("Database", 0)
     seeded.execute("UPDATE services SET grp = 'Backups' WHERE name = 'nginx'")
     seeded.commit()

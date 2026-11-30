@@ -77,6 +77,10 @@ CREATE TABLE IF NOT EXISTS groups (
 _STARTER_GROUPS = [
     ("Website", "The website is working.", "The website is slow or partly working.",
      "The website is not available.", "Ask your technical contact to check the web server."),
+    ("Proxy", "The reverse proxy is working.", "The reverse proxy is slow or partly working.",
+     "The reverse proxy is not available.", "Ask your technical contact to check the reverse proxy."),
+    ("App servers", "The application servers are working.", "Some application servers are slow or partly working.",
+     "An application server is not available.", "Ask your technical contact to check the application servers."),
     ("Members system", "The members system is working.", "The members system is slow or partly working.",
      "The members system is not available.", "Ask your technical contact to check the members system."),
     ("Database", "The database is working.", "The database is slow or partly working.",
@@ -126,16 +130,28 @@ def connect(path: str, init: bool = True) -> sqlite3.Connection:
     return conn
 
 
+# groups added after the first release: (settings flag, group names). Existing databases get
+# them once; the flag keeps a deliberately deleted group deleted.
+_LATER_GROUPS = (("containers_group_seeded", ("Containers",)),
+                 ("proxy_app_groups_seeded", ("Proxy", "App servers")))
+
+
 def seed_groups(conn: sqlite3.Connection) -> None:
     """Insert the generic starter groups if the groups table is empty. Existing databases get
-    the "Containers" group added once (a flag keeps a deliberately deleted group deleted)."""
+    the later-added groups once (see _LATER_GROUPS); existing rows are never touched."""
     sql = ("INSERT INTO groups(name, ok_text, warn_text, bad_text, fix_text, ord) "
            "VALUES (?, ?, ?, ?, ?, ?)")
     if not conn.execute("SELECT COUNT(*) FROM groups").fetchone()[0]:
         conn.executemany(sql, [(*g, i) for i, g in enumerate(_STARTER_GROUPS)])
-    elif not conn.execute("SELECT 1 FROM settings WHERE key = 'containers_group_seeded'").fetchone():
-        if not conn.execute("SELECT 1 FROM groups WHERE name = 'Containers'").fetchone():
-            nxt = conn.execute("SELECT COALESCE(MAX(ord), -1) + 1 FROM groups").fetchone()[0]
-            conn.execute(sql, (*_STARTER_GROUPS[-1], nxt))
-    conn.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('containers_group_seeded', '1')")
+    else:
+        starters = {g[0]: g for g in _STARTER_GROUPS}
+        for flag, names in _LATER_GROUPS:
+            if conn.execute("SELECT 1 FROM settings WHERE key = ?", (flag,)).fetchone():
+                continue
+            for name in names:
+                if not conn.execute("SELECT 1 FROM groups WHERE name = ?", (name,)).fetchone():
+                    nxt = conn.execute("SELECT COALESCE(MAX(ord), -1) + 1 FROM groups").fetchone()[0]
+                    conn.execute(sql, (*starters[name], nxt))
+    for flag, _names in _LATER_GROUPS:
+        conn.execute("INSERT OR REPLACE INTO settings(key, value) VALUES (?, '1')", (flag,))
     conn.commit()

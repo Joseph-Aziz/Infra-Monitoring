@@ -2,13 +2,16 @@
 import sqlite3
 
 _NAME_RULES = (
-    (("nginx", "apache", "httpd", "caddy", "traefik", "haproxy", "tomcat"), "Website"),
+    (("nginx", "haproxy", "traefik", "caddy", "cloudflared", "envoy"), "Proxy"),
+    (("tomcat", "java", "node", "gunicorn", "uwsgi", "fpm", "jetty", "wildfly"), "App servers"),
+    (("apache", "httpd"), "Website"),
     (("sshd", "ssh"), "Remote access"),
     (("mysql", "mariadb", "postgres", "redis", "mongo", "oracle"), "Database"),
     (("backup", "restic", "borg"), "Backups"),
 )
 _PORT_RULES = (
-    ((80, 443, 8080, 8443), "Website"),
+    ((80, 443, 8443), "Proxy"),
+    ((8080, 8081, 8082, 8083, 8888, 9000), "App servers"),
     ((22,), "Remote access"),
     ((3306, 5432, 1521, 6379, 27017), "Database"),
 )

@@ -25,7 +25,7 @@ def test_seed_groups_once(tmp_path):
     conn = db.connect(str(tmp_path / "t.db"))
     db.seed_groups(conn)
     db.seed_groups(conn)
-    assert conn.execute("SELECT COUNT(*) FROM groups").fetchone()[0] == 8
+    assert conn.execute("SELECT COUNT(*) FROM groups").fetchone()[0] == 10
 
 
 def test_seed_groups_adds_containers_to_existing_db(tmp_path):
@@ -33,10 +33,11 @@ def test_seed_groups_adds_containers_to_existing_db(tmp_path):
     conn.execute("INSERT INTO groups(name, ord) VALUES ('Website', 0)")
     db.seed_groups(conn)
     db.seed_groups(conn)
-    assert [r[0] for r in conn.execute("SELECT name FROM groups ORDER BY ord")] == ["Website", "Containers"]
+    assert [r[0] for r in conn.execute("SELECT name FROM groups ORDER BY ord")] == ["Website", "Containers", "Proxy", "App servers"]
     conn.execute("DELETE FROM groups WHERE name = 'Containers'")
+    conn.execute("DELETE FROM groups WHERE name = 'Proxy'")
     db.seed_groups(conn)  # deliberate delete stays deleted
-    assert conn.execute("SELECT COUNT(*) FROM groups").fetchone()[0] == 1
+    assert [r[0] for r in conn.execute("SELECT name FROM groups ORDER BY ord")] == ["Website", "App servers"]
 
 
 def test_migration_adds_metric_columns(tmp_path):

@@ -237,7 +237,7 @@ def test_restart_list_failure_and_bad_targets(admin, conn, server, monkeypatch):
 
 def test_groups_get_put(admin, conn, server):
     g = admin.get("/api/groups").json()
-    assert len(g) == 8
+    assert len(g) == 10
     web = next(x for x in g if x["name"] == "Website")
     web["name"] = "Public site"
     web["ok_text"] = "All good."
@@ -397,3 +397,18 @@ def test_status_includes_server_metrics(admin, conn, server):
     sv = {x["id"]: x for x in admin.get("/api/status").json()["servers"]}[server]
     assert (sv["cpu_pct"], sv["mem_used"], sv["mem_total"], sv["disk_used"], sv["disk_total"], sv["ncpu"])         == (45.5, 7, 16, 1, 2, 4)
     assert sv["metrics_at"] == "2026-01-01T00:00:00Z"
+
+
+def test_server_type_classification(admin, conn, server):
+    def types():
+        return {x["id"]: x["type"] for x in admin.get("/api/status").json()["servers"]}
+    plain = conn.execute("INSERT INTO servers(name) VALUES ('p')").lastrowid
+    dock = conn.execute("INSERT INTO servers(name) VALUES ('d')").lastrowid
+    conn.execute("INSERT INTO services(server_id,name,grp,kind,monitored) VALUES (?,?,?,?,1)",
+                 (plain, "cron", "Servers", "systemd"))
+    conn.execute("INSERT INTO services(server_id,name,grp,kind,monitored) VALUES (?,?,?,?,1)",
+                 (dock, "app", "Containers", "docker"))
+    conn.execute("INSERT INTO services(server_id,name,grp,kind,monitored) VALUES (?,?,?,?,0)",
+                 (plain, "pg", "Database", "docker"))  # unmonitored services do not count
+    conn.commit()
+    assert types() == {server: "database", plain: "linux", dock: "docker"}

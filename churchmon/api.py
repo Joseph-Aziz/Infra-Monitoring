@@ -118,12 +118,22 @@ def get_status(conn: sqlite3.Connection = Depends(get_conn)):
             "ok": res["ok"], "detail": res["detail"], "since": res["since"], "ts": res["ts"],
             "history": hist.get(s["id"], []),
         })
+    stype: dict[int, str] = {}
+    for s in services:  # server type: database host > docker host > linux
+        if not s["monitored"] or s["server_id"] is None:
+            continue
+        cur = stype.get(s["server_id"], "linux")
+        if s["grp"] == "Database":
+            stype[s["server_id"]] = "database"
+        elif s["kind"] == "docker" and cur == "linux":
+            stype[s["server_id"]] = "docker"
     groups = [{"id": g["id"], "name": g["name"], "ok_text": g["ok_text"], "warn_text": g["warn_text"],
                "bad_text": g["bad_text"], "fix_text": g["fix_text"],
                "state": st["groups"].get(g["name"], "empty")}
               for g in conn.execute("SELECT * FROM groups ORDER BY ord, id")]
     return {"groups": groups, "services": services,
             "servers": [{"id": r["id"], "name": r["name"], "host": r["ip"], "reviewed": bool(r["reviewed"]),
+                         "type": stype.get(r["id"], "linux"),
                          "metrics_at": r["metrics_at"], **{k: r[k] for k in metrics.FIELDS}}
                         for r in srows],
             "thresholds": {"warn": metrics.WARN_PCT, "crit": metrics.CRIT_PCT}}

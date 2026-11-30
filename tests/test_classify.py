@@ -12,9 +12,18 @@ def conn(tmp_path):
 
 
 @pytest.mark.parametrize("kind,name,port,want", [
-    ("systemd", "nginx", None, "Website"),
-    ("docker", "NGINX-proxy", None, "Website"),  # name beats kind, case-insensitive
-    ("tcp", "port-443", 443, "Website"),
+    ("systemd", "nginx", None, "Proxy"),
+    ("docker", "NGINX-proxy", None, "Proxy"),  # name beats kind, case-insensitive
+    ("systemd", "haproxy", None, "Proxy"),
+    ("systemd", "cloudflared", None, "Proxy"),
+    ("tcp", "port-443", 443, "Proxy"),
+    ("systemd", "apache2", None, "Website"),
+    ("systemd", "tomcat9", None, "App servers"),
+    ("docker", "my-java-api", None, "App servers"),
+    ("systemd", "gunicorn", None, "App servers"),
+    ("systemd", "php8.2-fpm", None, "App servers"),
+    ("systemd", "php-fpm", None, "App servers"),
+    ("tcp", "port-8081", 8081, "App servers"),
     ("systemd", "sshd", None, "Remote access"),
     ("tcp", "port-22", 22, "Remote access"),
     ("docker", "postgres", None, "Database"),
@@ -23,7 +32,7 @@ def conn(tmp_path):
     ("docker", "app", None, "Containers"),
     ("systemd", "cron", None, "Servers"),
     ("tcp", "port-9999", 9999, "Servers"),
-    ("docker", "app", 80, "Website"),  # port beats kind
+    ("docker", "app", 80, "Proxy"),  # port beats kind
 ])
 def test_rules(conn, kind, name, port, want):
     assert suggest_group(conn, kind, name, port) == want
