@@ -1,0 +1,76 @@
+"""Poller: runs checks concurrently, stores results, computes status."""
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+
+from . import checks, db
+
+MAX_WORKERS = 10
+RETENTION = timedelta(hours=24)
+TS_FMT = "%Y-%m-%dT%H:%M:%SZ"  # UTC, lexicographically sortable
+
+
+def _ts(dt: datetime) -> str:
+    return dt.strftime(TS_FMT)
+
+
+def _safe_check(svc, server):
+    try:
+        return checks.run_check(svc, server)
+    except Exception as e:  # a bad row must not kill the cycle
+        return False, type(e).__name__
+
+
+def run_once(conn, now: datetime | None = None) -> None:
+    """Check every monitored service; only this (calling) thread writes."""
+    now = now or datetime.now(timezone.utc)
+    svcs = conn.execute("SELECT * FROM services WHERE monitored = 1").fetchall()
+    servers = {r["id"]: r for r in conn.execute("SELECT * FROM servers")}
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+        futs = [(s, pool.submit(_safe_check, s, servers.get(s["server_id"]))) for s in svcs]
+        done = [(s["id"], *f.result()) for s, f in futs]
+    ts = _ts(now)
+    conn.executemany("INSERT INTO results(service_id, ts, ok, detail) VALUES (?, ?, ?, ?)",
+                     [(sid, ts, int(ok), detail) for sid, ok, detail in done])
+    conn.execute("DELETE FROM results WHERE ts < ?", (_ts(now - RETENTION),))
+    conn.commit()
+
+
+def loop(db_path: str, interval: int = 60, stop: threading.Event | None = None) -> None:
+    """Blocking poll loop with its own connection. Run in a dedicated thread."""
+    stop = stop or threading.Event()
+    conn = db.connect(db_path)
+    try:
+        while not stop.is_set():
+            try:
+                run_once(conn)
+            except Exception:
+                pass  # keep polling; next cycle retries
+            stop.wait(interval)
+    finally:
+        conn.close()
+
+
+def status(conn) -> dict:
+    """{"services": {id: {ok, detail, since}}, "groups": {name: ok|warn|bad}}.
+
+    since = ts of the first result in the current streak of the latest state.
+    Services with no results yet are omitted.
+    """
+    services, members = {}, {}
+    for s in conn.execute("SELECT id, grp FROM services WHERE monitored = 1"):
+        rows = conn.execute("SELECT ts, ok, detail FROM results WHERE service_id = ? "
+                            "ORDER BY ts DESC, rowid DESC", (s["id"],)).fetchall()
+        if not rows:
+            continue
+        since = rows[0]["ts"]
+        for r in rows:
+            if r["ok"] != rows[0]["ok"]:
+                break
+            since = r["ts"]
+        services[s["id"]] = {"ok": bool(rows[0]["ok"]), "detail": rows[0]["detail"], "since": since}
+        members.setdefault(s["grp"], []).append(bool(rows[0]["ok"]))
+    groups = {}
+    for g, oks in members.items():
+        groups[g] = "ok" if all(oks) else ("bad" if not any(oks) else "warn")
+    return {"services": services, "groups": groups}
