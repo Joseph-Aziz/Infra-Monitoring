@@ -19,7 +19,7 @@ header h1{margin:0;font-size:20px}
 .tabs:empty{display:none}
 .tab{background:var(--surface);border:1px solid var(--line);color:var(--muted);padding:8px 14px;border-radius:999px;cursor:pointer;font:inherit;font-size:13px;font-weight:600}
 .tab.active{background:var(--blue);border-color:var(--blue);color:#fff}
-main{max-width:1180px;margin:0 auto;padding:22px 30px}
+main{max-width:1400px;margin:0 auto;padding:22px 30px}
 .btn{border:0;border-radius:10px;padding:9px 14px;font:inherit;font-weight:700;cursor:pointer;background:var(--blue);color:#fff;min-height:40px}
 .btn.secondary{background:var(--surface);color:var(--ink);border:1px solid var(--line)}
 .btn.small{padding:4px 10px;font-size:13px;min-height:32px}
@@ -36,6 +36,23 @@ main{max-width:1180px;margin:0 auto;padding:22px 30px}
 .four{grid-template-columns:repeat(4,minmax(0,1fr))}
 .two{grid-template-columns:1.4fr 1fr}
 .groups{grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
+.sgrid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.cgrid{grid-template-columns:repeat(4,minmax(0,1fr));align-items:start}
+.agrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.sechead{margin:26px 0 12px}.sechead h2{margin:0;font-size:18px}.sechead p{margin:3px 0 0;font-size:13px}
+.head p{margin:3px 0 0;font-size:13px}
+.ftabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.small-meta{font-size:12px;margin-top:2px}
+.metricrow{margin:12px 0}.mtop{display:flex;justify-content:space-between;gap:8px;font-size:12px}.metricrow .bar{margin:6px 0 0}
+.sfoot{border-top:1px solid var(--line);padding-top:10px;margin-top:14px;align-items:center;flex-wrap:wrap}
+.svc{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
+.svc:last-of-type{border-bottom:0}.svc .n{flex:1;min-width:0;overflow-wrap:anywhere}.svc small{display:block;font-size:11px}
+.cat .gtop{padding-bottom:10px;border-bottom:1px solid var(--line);align-items:flex-start}
+.alertcard{display:flex;gap:12px;align-items:flex-start;padding:14px}.alertcard small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.aglyph{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:13px;flex:none;background:var(--unkbg)}
+.aglyph.bad{background:var(--badbg);color:var(--bad)}.aglyph.warn{background:var(--warnbg);color:var(--warn)}
+.metric.crit{color:var(--bad)}.metric.warn{color:var(--warn)}
+summary{cursor:pointer;font-weight:700;margin-bottom:10px}
 .metric{font-size:30px;font-weight:750;margin:8px 0 2px;line-height:1.2}
 .metric small{font-size:13px;color:var(--muted);font-weight:600}
 .bar{height:7px;border-radius:99px;background:#e8edf5;margin:10px 0;overflow:hidden}
@@ -97,7 +114,9 @@ dialog menu{display:flex;gap:8px;justify-content:flex-end;padding:0;margin:14px 
 .strip i.ok{background:var(--barok)}.strip i.bad{background:var(--barbad)}
 .mb{margin-bottom:15px}
 .hidden{display:none}
+@media(max-width:1100px){.sgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.cgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:900px){.four{grid-template-columns:repeat(2,minmax(0,1fr))}.two{grid-template-columns:1fr}}
+@media(max-width:700px){.sgrid,.cgrid,.agrid{grid-template-columns:1fr}}
 @media(max-width:600px){header{padding:14px 16px}.tabs{padding:10px 16px}main{padding:16px}.metric{font-size:24px}.tab{padding:7px 11px;font-size:12px}.cmd{flex-direction:column}}
 </style>
 </head>

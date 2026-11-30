@@ -349,10 +349,7 @@ function serviceRow(s, groups, refresh) {
     btns.append(h("button", { class: "btn small", text: t("rejoin"), onclick: () => doRejoin(s.server_id) }));
   }
   if ((s.kind === "systemd" || s.kind === "docker") && s.restart_allowed && s.monitored) {
-    btns.append(h("button", { class: "btn secondary small", text: t("restart"), onclick: () => confirmDialog(
-      t("restartTitle"), t("restartBody") + " " + s.name,
-      () => guard(async () => { await api("POST", "/api/restart/" + s.id); toast(t("restartDone")); refresh(); },
-        { 403: "errRestart403", 404: "errRestart404", 502: "errRestart502" })) }));
+    btns.append(restartButton(s, refresh));
   }
   if (s.kind === "tcp" || s.kind === "http") {
     btns.append(h("button", { class: "btn secondary small", text: t("rename"), onclick: () => promptDialog(
@@ -392,10 +389,10 @@ function bar(cls, pct) {
   return h("div", { class: "bar " + cls }, fill);
 }
 
-function kpi(labelKey, value, suffix, pct, cls, left, right) {
+function kpi(labelKey, value, suffix, pct, cls, left, right, valueCls) {
   return h("div", { class: "card" },
     h("div", { class: "label", text: t(labelKey) }),
-    h("div", { class: "metric" }, String(value), suffix ? h("small", { text: suffix }) : null),
+    h("div", { class: "metric" + (valueCls ? " " + valueCls : "") }, String(value), suffix ? h("small", { text: suffix }) : null),
     pct === null ? null : bar(cls, pct),
     h("div", { class: "foot" }, h("span", { text: left }), h("span", { text: right })));
 }
@@ -449,27 +446,6 @@ function metricAlerts(st) {
   return out.sort((a, b) => Number(b.crit) - Number(a.crit));
 }
 
-function attentionCard(monitored, groups, alerts) {
-  const items = monitored.filter((s) => s.ok !== true).sort((x, y) => (x.ok === false ? 0 : 1) - (y.ok === false ? 0 : 1));
-  const card = h("div", { class: "card" }, h("h3", { text: t("needsAttention") }));
-  for (const a of alerts || []) {
-    card.append(h("div", { class: "alert" }, h("span", { class: "dot " + (a.crit ? "bad" : "pending") }),
-      h("div", { class: "n" }, h("b", { text: a.server }),
-        h("small", { text: t(a.key) + " " + a.pct + "% - " + t(a.crit ? "levelCritical" : "levelWarning") }))));
-  }
-  if (!items.length && !(alerts || []).length) card.append(h("p", { class: "muted", text: t("attentionNone") }));
-  for (const s of items.slice(0, 10)) {
-    const g = groups.find((x) => x.name === s.grp);
-    const down = s.ok === false;
-    card.append(h("div", { class: "alert" }, h("span", { class: "dot " + (down ? "bad" : "pending") }),
-      h("div", { class: "n" }, h("b", { text: s.name }),
-        h("small", { text: [s.server, groupLabel(s, groups)].filter(Boolean).join(" - ") }),
-        down ? h("small", {}, statusLine(s)) : h("small", { text: t("pending") }),
-        down && g && g.fix_text ? h("small", {}, h("b", { text: t("fixLabel") + " " }), g.fix_text) : null)));
-  }
-  return card;
-}
-
 function serverStats(st, sv) {
   const mine = st.services.filter((s) => s.server_id === sv.id);
   const mon = mine.filter((s) => s.monitored);
@@ -486,6 +462,8 @@ function serverStats(st, sv) {
 async function pageOverview(main) {
   const holder = h("div");
   main.append(holder, h("p", { class: "muted", text: t("autoRefresh") }));
+  let last = null;
+  const rerender = () => { if (last) holder.replaceChildren(overviewBody(last, refresh, rerender)); };
   const refresh = async () => {
     if (view !== "overview") return;
     let st;
@@ -493,7 +471,8 @@ async function pageOverview(main) {
       if (e instanceof ApiError && e.status === 401) { stopTimer(); authed = false; await boot(); }
       return;
     }
-    holder.replaceChildren(overviewBody(st, refresh));
+    last = st;
+    rerender();
     maybeOpenPicker(st);
   };
   await refresh();
@@ -501,60 +480,185 @@ async function pageOverview(main) {
   if (view === "overview") timer = setInterval(refresh, 15000);
 }
 
-function overviewBody(st, refresh) {
-  const monitored = st.services.filter((s) => s.monitored);
-  const known = monitored.filter((s) => s.ok !== null);
-  const down = known.filter((s) => !s.ok);
-  const up = known.length - down.length;
-  let cls = "ok", key = "allGood";
-  if (!monitored.length) { cls = ""; key = "nothingYet"; }
-  else if (!known.length) { cls = ""; key = "checking"; }
-  else if (down.length === known.length) { cls = "bad"; key = "allDown"; }
-  else if (down.length) { cls = "warn"; key = "someIssues"; }
-  const health = known.length ? Math.round(up * 100 / known.length) : null;
-  const hcls = health === null ? "" : health >= 100 ? "ok" : health >= 50 ? "warn" : "bad";
-  const pend = monitored.length - known.length;
-  const badServers = st.servers.filter((sv) => serverStats(st, sv).down > 0).length;
-  const wrap = h("div", {},
-    h("div", { class: "head" }, h("h2", { text: t("navOverview") }), pill(cls, t(key))),
-    h("div", { class: "grid four" },
-      kpi("kpiHealth", health === null ? "-" : health, health === null ? "" : "%", health === null ? 0 : health, hcls,
-        up + " " + t("upWord"), pend + " " + t("pendingWord")),
-      kpi("kpiServices", up, "/" + monitored.length, monitored.length ? up * 100 / monitored.length : 0, hcls,
-        t("monitoredWord"), pend + " " + t("pendingWord")),
-      kpi("kpiDown", down.length, "", known.length ? down.length * 100 / known.length : 0, down.length ? "bad" : "ok",
-        known.length + " " + t("monitoredWord"), down.length ? t("stBad") : t("stOk")),
-      kpi("kpiServers", st.servers.length, "", null, "", badServers + " " + t("withIssues"),
-        (st.servers.length - badServers) + " " + t("stOk"))),
-    h("div", { class: "grid two" }, availabilityChart(st.services), attentionCard(monitored, st.groups, metricAlerts(st))));
-  const grid = h("div", { class: "grid groups" });
-  const PILLS = { ok: "ok", warn: "warn", bad: "bad" };
+function serverOnline(st, sv) {
+  if (sv.metrics_at) return "on";
+  const x = serverStats(st, sv);
+  if (x.up > 0) return "on";
+  return x.down > 0 ? "off" : "pending";
+}
+
+function fmtBytes(n) {
+  const gb = n / 1073741824;
+  if (gb >= 1024) return (gb / 1024).toFixed(1) + " TB";
+  return (gb >= 100 ? Math.round(gb) : Math.round(gb * 10) / 10) + " GB";
+}
+
+function agoText(ts) {
+  if (!ts) return t("noData");
+  const sec = Math.max(0, Math.round((Date.now() - new Date(ts).getTime()) / 1000));
+  if (sec < 90) return t("agoSec").replace("{n}", sec);
+  if (sec < 5400) return t("agoMin").replace("{n}", Math.round(sec / 60));
+  return t("agoHour").replace("{n}", Math.round(sec / 3600));
+}
+
+function serverLastCheck(st, sv) {
+  const stamps = st.services.filter((s) => s.server_id === sv.id && s.ts).map((s) => s.ts);
+  if (sv.metrics_at) stamps.push(sv.metrics_at);
+  return stamps.sort().pop() || null;
+}
+
+function metricRow(labelKey, pct, detail, th) {
+  const has = pct !== null && pct !== undefined;
+  const lvl = !has ? "" : pct >= th.crit ? "bad" : pct >= th.warn ? "warn" : "ok";
+  return h("div", { class: "metricrow" },
+    h("div", { class: "mtop" }, h("b", { text: t(labelKey) }),
+      h("span", { class: "muted", text: has ? Math.round(pct) + "%" + (detail ? " · " + detail : "") : "—" })),
+    bar(lvl, has ? pct : 0));
+}
+
+function serverCard(st, sv, th) {
+  const on = serverOnline(st, sv);
+  const memPct = sv.mem_total ? sv.mem_used * 100 / sv.mem_total : null;
+  const diskPct = sv.disk_total ? sv.disk_used * 100 / sv.disk_total : null;
+  const meta = [sv.host, t(TYPE_KEY[sv.type] || "type_linux"), sv.ncpu ? sv.ncpu + " " + t("vcpu") : null].filter(Boolean).join(" · ");
+  return h("div", { class: "card server" },
+    h("div", { class: "gtop" },
+      h("div", {}, h("h3", { text: sv.name }), h("div", { class: "muted small-meta", text: meta })),
+      on === "on" ? pill("ok", t("svOnline")) : on === "off" ? pill("bad", t("svOffline")) : pill("", t("stPending"))),
+    metricRow("alertCpu", sv.cpu_pct, "", th),
+    metricRow("alertRam", memPct, sv.mem_total ? fmtBytes(sv.mem_used) + " / " + fmtBytes(sv.mem_total) : "", th),
+    metricRow("alertDisk", diskPct, sv.disk_total ? fmtBytes(sv.disk_used) + " / " + fmtBytes(sv.disk_total) : "", th),
+    h("div", { class: "foot sfoot" },
+      h("span", { text: t("lastCheck") + ": " + agoText(serverLastCheck(st, sv)) }),
+      h("span", { class: "rowbtns" },
+        h("button", { class: "btn secondary small", text: t("details") + " ↗", onclick: () => go("server", sv.id) }),
+        h("button", { class: "btn secondary small", text: t("chooseServices"), onclick: () => openPicker(sv.id) }))));
+}
+
+const TYPE_KEY = { linux: "type_linux", database: "type_database", docker: "type_docker" };
+const TAB_KEY = { all: "tab_all", linux: "tab_linux", database: "tab_database", docker: "tab_docker" };
+const GROUP_SUB = { "Website": "subWebsite", "Proxy": "subProxy", "App servers": "subApp",
+  "Members system": "subMembers", "Database": "subDatabase", "Messaging": "subMessaging",
+  "Remote access": "subRemote", "Backups": "subBackups", "Servers": "subServers", "Containers": "subContainers" };
+
+let serverFilter = "all";
+
+function serversSection(st, rerender) {
+  const th = st.thresholds || { warn: 75, crit: 90 };
+  const types = ["linux", "database", "docker"].filter((k) => st.servers.some((sv) => sv.type === k));
+  if (serverFilter !== "all" && !types.includes(serverFilter)) serverFilter = "all";
+  const tabs = h("div", { class: "ftabs", role: "tablist" });
+  for (const k of ["all", ...types]) {
+    tabs.append(h("button", { class: "tab" + (serverFilter === k ? " active" : ""), role: "tab",
+      "aria-selected": serverFilter === k ? "true" : "false", text: t(TAB_KEY[k]),
+      onclick: () => { serverFilter = k; rerender(); } }));
+  }
+  const list = st.servers.filter((sv) => serverFilter === "all" || sv.type === serverFilter);
+  const grid = h("div", { class: "grid sgrid" }, list.map((sv) => serverCard(st, sv, th)));
+  return h("section", {},
+    h("div", { class: "sechead" }, h("div", {}, h("h2", { text: t("navServers") }), h("p", { class: "muted", text: t("serversSub") }))),
+    types.length > 1 ? tabs : null,
+    st.servers.length ? grid : h("p", { class: "muted", text: t("noServers") }));
+}
+
+function restartButton(s, refresh) {
+  return h("button", { class: "btn secondary small", text: t("restart"), onclick: () => confirmDialog(
+    t("restartTitle"), t("restartBody") + " " + s.name,
+    () => guard(async () => { await api("POST", "/api/restart/" + s.id); toast(t("restartDone")); refresh(); },
+      { 403: "errRestart403", 404: "errRestart404", 502: "errRestart502" })) });
+}
+
+function catRow(s, refresh) {
+  const stt = serviceState(s);
+  const meta = [s.server, s.port ? ":" + s.port : s.kind].filter(Boolean).join(" · ");
+  const btns = h("div", { class: "rowbtns" });
+  if (s.detail === "identity_changed" && s.server_id) {
+    btns.append(h("button", { class: "btn small", text: t("rejoin"), onclick: () => doRejoin(s.server_id) }));
+  }
+  if ((s.kind === "systemd" || s.kind === "docker") && s.restart_allowed && s.monitored) btns.append(restartButton(s, refresh));
+  return h("div", { class: "svc" },
+    h("div", { class: "n" }, h("b", { text: s.name }), h("small", { class: "muted", text: meta })),
+    btns.children.length ? btns : null, statePill(stt));
+}
+
+function categoriesSection(st, refresh) {
+  const grid = h("div", { class: "grid cgrid" });
   for (const g of st.groups) {
     const members = st.services.filter((s) => s.grp === g.name && s.monitored);
+    if (!members.length) continue;
     const gup = members.filter((s) => s.ok === true).length;
-    const body = { ok: g.ok_text, warn: g.warn_text, bad: g.bad_text }[g.state];
-    const card = h("div", { class: "card" },
-      h("div", { class: "gtop" }, h("h3", { text: g.name }),
-        pill(PILLS[g.state] || "", t(GROUP_TAG[g.state] || "stEmpty"))));
-    if (g.state === "pending") card.append(h("p", { class: "muted", text: t("pendingText") }));
-    else if (g.state === "empty") card.append(h("p", { class: "muted", text: t("emptyGroup") }));
-    else if (body) card.append(h("p", { text: body }));
+    const gcls = g.state === "ok" ? "ok" : g.state === "bad" ? "bad" : g.state === "warn" ? "warn" : "";
+    const card = h("div", { class: "card cat" },
+      h("div", { class: "gtop" },
+        h("div", {}, h("h3", { text: g.name }), GROUP_SUB[g.name] ? h("div", { class: "muted small-meta", text: t(GROUP_SUB[g.name]) }) : null),
+        pill(gcls, gup + "/" + members.length)),
+      members.map((s) => catRow(s, refresh)));
     if ((g.state === "bad" || g.state === "warn") && g.fix_text) {
       card.append(h("p", { class: "fix" }, h("b", { text: t("fixLabel") + " " }), g.fix_text));
-    }
-    if (members.length) {
-      card.append(bar(PILLS[g.state] || "", gup * 100 / members.length),
-        h("div", { class: "foot" }, h("span", { text: gup + "/" + members.length + " " + t("upWord") })));
     }
     grid.append(card);
   }
   const loose = st.services.filter((s) => s.monitored && !st.groups.some((g) => g.name === s.grp));
   if (loose.length) {
-    grid.append(h("div", { class: "card" }, h("div", { class: "gtop" }, h("h3", { text: t("notSorted") }),
-      pill("", loose.length + " " + t("services")))));
+    grid.append(h("div", { class: "card cat" }, h("div", { class: "gtop" }, h("h3", { text: t("notSorted") }),
+      pill("", loose.length + " " + t("services"))), loose.map((s) => catRow(s, refresh))));
   }
-  wrap.append(grid, h("div", { class: "card" }, h("h3", { text: t("servicesTitle") }),
-    servicesTable(monitored, st.groups, refresh)));
+  return h("section", {},
+    h("div", { class: "sechead" }, h("div", {}, h("h2", { text: t("servicesByCategory" ) }), h("p", { class: "muted", text: t("servicesByCategorySub") }))),
+    grid.children.length ? grid : h("p", { class: "muted", text: t("nothingYet") }));
+}
+
+function alertsSection(monitored, groups, alerts) {
+  const items = [];
+  for (const s of monitored.filter((x) => x.ok === false)) {
+    const g = groups.find((x) => x.name === s.grp);
+    items.push(h("div", { class: "card alertcard" }, h("span", { class: "aglyph bad", text: "!" }),
+      h("div", { class: "n" }, h("b", { text: s.name }),
+        h("small", { text: [s.server, groupLabel(s, groups)].filter(Boolean).join(" · ") }),
+        h("small", {}, statusLine(s)),
+        g && g.fix_text ? h("small", {}, h("b", { text: t("fixLabel") + " " }), g.fix_text) : null)));
+  }
+  for (const a of alerts) {
+    items.push(h("div", { class: "card alertcard" }, h("span", { class: "aglyph " + (a.crit ? "bad" : "warn"), text: a.crit ? "!" : "▲" }),
+      h("div", { class: "n" }, h("b", { text: a.server }),
+        h("small", { text: t(a.key) + " " + a.pct + "% · " + t(a.crit ? "levelCritical" : "levelWarning") }))));
+  }
+  return h("section", {},
+    h("div", { class: "sechead" }, h("div", {}, h("h2", { text: t("recentAlerts") }), h("p", { class: "muted", text: t("recentAlertsSub") }))),
+    items.length ? h("div", { class: "grid agrid" }, items) : h("p", { class: "muted", text: t("attentionNone") }));
+}
+
+function overviewBody(st, refresh, rerender) {
+  const monitored = st.services.filter((s) => s.monitored);
+  const known = monitored.filter((s) => s.ok !== null);
+  const down = known.filter((s) => !s.ok);
+  const up = known.length - down.length;
+  const alerts = metricAlerts(st);
+  const crit = down.length + alerts.filter((a) => a.crit).length;
+  const warns = alerts.filter((a) => !a.crit).length;
+  let cls = "ok", key = "allGood";
+  if (!monitored.length && !st.servers.length) { cls = ""; key = "nothingYet"; }
+  else if (crit) { cls = "bad"; key = "someIssues"; }
+  else if (warns) { cls = "warn"; key = "someIssues"; }
+  else if (monitored.length && !known.length) { cls = ""; key = "checking"; }
+  const online = st.servers.filter((sv) => serverOnline(st, sv) === "on").length;
+  const badServers = st.servers.filter((sv) => serverStats(st, sv).down > 0 || alerts.some((a) => a.server === sv.name)).length;
+  const pend = monitored.length - known.length;
+  const wrap = h("div", {},
+    h("div", { class: "head" }, h("div", {}, h("h2", { text: t("navOverview") }), h("p", { class: "muted", text: t("overviewSub") })),
+      h("div", { class: "rowbtns" }, pill(cls, t(key)),
+        h("button", { class: "btn secondary", text: "↻ " + t("refresh"), onclick: () => refresh() }))),
+    h("div", { class: "grid four" },
+      kpi("kpiServersOnline", online, "/" + st.servers.length, null, "", badServers + " " + t("withIssues"), ""),
+      kpi("kpiServicesHealthy", up, "/" + monitored.length, null, "", t("monitoredWord"), pend + " " + t("pendingWord")),
+      kpi("kpiCritical", crit, "", null, "", t("needsInvestigation"), "", crit ? "crit" : ""),
+      kpi("kpiWarnings", warns, "", null, "", t("resourceWarnings"), "", warns ? "warn" : "")),
+    serversSection(st, rerender),
+    categoriesSection(st, refresh),
+    alertsSection(monitored, st.groups, alerts),
+    h("div", { class: "grid mb" }, availabilityChart(st.services)),
+    h("details", { class: "card" }, h("summary", { text: t("servicesTitle") }),
+      servicesTable(monitored, st.groups, refresh)));
   return wrap;
 }
 

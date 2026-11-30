@@ -96,7 +96,9 @@ def test_boot_short_circuits_on_http_before_api_call():
 def test_overview_has_not_sorted_card_and_dashboard_lists_monitored_only():
     js = (UI / "app.js").read_text(encoding="utf-8")
     body = js.split("function overviewBody")[1].split("// ---- servers")[0]
-    assert 't("notSorted")' in body and "st.groups.some" in body and "servicesTable(monitored, st.groups, refresh)" in body
+    cats = js.split("function categoriesSection")[1].split("function alertsSection")[0]
+    assert 't("notSorted")' in cats and "st.groups.some" in cats and "servicesTable(monitored, st.groups, refresh)" in body
+    assert "const members = st.services.filter((s) => s.grp === g.name && s.monitored)" in cats
     assert "serviceRow(s, groups, refresh)" in js.split("function servicesTable")[1].split("function bar")[0]
     assert '"colHost"' in js.split("async function pageServers")[1].split("async function doRejoin")[0]
     en = _dict_keys("en")
@@ -123,13 +125,34 @@ def test_service_picker_popup():
             "selectNone", "noMatch", "noneMonitored"} <= en
 
 
+def test_dashboard_servers_categories_alerts():
+    js = (UI / "app.js").read_text(encoding="utf-8")
+    cats = js.split("function categoriesSection")[1].split("function alertsSection")[0]
+    # every monitored service is listed by name with its own status pill, not just a count
+    row = js.split("function catRow")[1].split("function categoriesSection")[0]
+    assert "s.name" in row and "statePill(" in row and "s.server" in row and "s.port" in row
+    assert "members.map((s) => catRow(s, refresh))" in cats and "restartButton(s, refresh)" in row
+    srv = js.split("function serverCard")[1].split("const GROUP_SUB")[0]
+    for k in ("alertCpu", "alertRam", "alertDisk", "lastCheck", "chooseServices", "details"):
+        assert f'"{k}"' in srv, k
+    assert chr(0x2014) in js  # missing metrics show an em dash
+    assert "types.length > 1" in js and 'st.servers.some((sv) => sv.type === k)' in js  # empty tabs hidden
+    en = _dict_keys("en")
+    for g in ("Proxy", "App servers"):
+        assert g in js.split("const GROUP_SUB")[1].split("};")[0]
+    assert {"subProxy", "subApp", "subDatabase", "subContainers", "tab_all", "tab_linux", "tab_database",
+            "tab_docker", "type_linux", "type_database", "type_docker", "kpiServersOnline", "kpiServicesHealthy",
+            "kpiCritical", "kpiWarnings", "recentAlerts", "servicesByCategory", "agoSec", "svOnline"} <= en
+
+
 def test_light_theme_and_dashboard_structure():
     html = (UI / "index.html").read_text(encoding="utf-8")
     js = (UI / "app.js").read_text(encoding="utf-8")
     assert "--bg:#f4f7fb" in html and "prefers-color-scheme" not in html
     assert "https://" not in html and "@import" not in html and "http-equiv" not in html
     assert 'id="nav" class="tabs"' in html and "position:sticky" in html and "@media(max-width:600px)" in html
-    for fn in ("function kpi(", "function availability(", "function attentionCard(", "function servicesTable("):
+    for fn in ("function kpi(", "function availability(", "function serverCard(", "function categoriesSection(",
+               "function alertsSection(", "function servicesTable("):
         assert fn in js
     assert "function metricAlerts(" in js and "st.thresholds" in js
     # logical properties only (RTL)

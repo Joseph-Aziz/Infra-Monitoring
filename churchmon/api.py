@@ -112,7 +112,7 @@ def get_status(conn: sqlite3.Connection = Depends(get_conn)):
         res = st["services"].get(s["id"]) or {"ok": None, "detail": "pending", "since": None, "ts": None}
         services.append({
             "id": s["id"], "server_id": s["server_id"], "server": servers.get(s["server_id"]),
-            "name": s["name"], "grp": s["grp"], "kind": s["kind"],
+            "name": s["name"], "grp": s["grp"], "kind": s["kind"], "port": s["port"],
             "monitored": bool(s["monitored"]), "suggested": classify.is_known(s["name"], s["port"]),
             "restart_allowed": bool(s["restart_allowed"]),
             "ok": res["ok"], "detail": res["detail"], "since": res["since"], "ts": res["ts"],
