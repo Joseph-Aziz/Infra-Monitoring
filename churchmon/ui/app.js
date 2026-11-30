@@ -194,7 +194,7 @@ function renderNav(on) {
   $("logoutBtn").classList.toggle("hidden", !on);
   if (!on) return;
   for (const [id, key] of VIEWS) {
-    nav.append(h("button", { class: "btn secondary small" + (view === id ? " on" : ""), text: t(key),
+    nav.append(h("button", { class: "tab" + (view === id || (view === "server" && id === "servers") ? " active" : ""), text: t(key),
       onclick: () => go(id) }));
   }
 }
@@ -312,8 +312,8 @@ function statusLine(s) {
   if (st === "off") return h("span", { class: "muted", text: t("notMonitored") });
   if (st === "pending") return h("span", { class: "muted", text: t("pending") });
   if (st === "ok") return h("span", { class: "muted", text: t("runningOk") + (s.since ? " - " + t("since") + " " + fmtTime(s.since) : "") });
-  if (s.detail === "identity_changed") return h("span", { class: "bad", text: t("identityChanged") });
-  return h("span", { class: "bad", text: t("downSince") + " " + fmtTime(s.since) + (s.detail ? " (" + s.detail + ")" : "") });
+  if (s.detail === "identity_changed") return h("span", { class: "bad-text", text: t("identityChanged") });
+  return h("span", { class: "bad-text", text: t("downSince") + " " + fmtTime(s.since) + (s.detail ? " (" + s.detail + ")" : "") });
 }
 
 const BUCKETS = 48, DAY_MS = 24 * 3600 * 1000;
@@ -328,6 +328,17 @@ function historyStrip(hist) {
   return h("div", { class: "strip", role: "img", "aria-label": t("history24"), title: t("history24") },
     cells.map((c) => h("i", { class: c })));
 }
+
+function pill(cls, text) { return h("span", { class: "pill" + (cls ? " " + cls : ""), text }); }
+
+function statePill(st) {
+  if (st === "ok") return pill("ok", t("stOk"));
+  if (st === "bad") return pill("bad", t("stBad"));
+  if (st === "pending") return pill("", t("pending"));
+  return pill("", t("notMonitored"));
+}
+
+function groupLabel(s, groups) { return groups.some((g) => g.name === s.grp) ? s.grp : t("notSorted"); }
 
 function serviceRow(s, groups, refresh) {
   const st = serviceState(s);
@@ -356,11 +367,98 @@ function serviceRow(s, groups, refresh) {
     await api("PATCH", "/api/services/" + s.id, { grp: move.value }); refresh();
   }));
   btns.append(move);
-  return h("div", { class: "srow" },
-    h("span", { class: "dot " + st }),
-    h("div", { class: "n" }, h("b", { text: s.name }),
-      h("small", {}, s.server ? s.server + " - " : "", statusLine(s)),
-      s.monitored ? historyStrip(s.history || []) : null, btns));
+  const showLine = st === "ok" || st === "bad";
+  return h("tr", {},
+    h("td", {}, h("b", { text: s.name })),
+    h("td", { text: s.server || "" }),
+    h("td", { text: groupLabel(s, groups) }),
+    h("td", {}, statePill(st), showLine ? h("small", {}, statusLine(s)) : null),
+    h("td", {}, s.monitored ? historyStrip(s.history || []) : null),
+    h("td", {}, btns));
+}
+
+function servicesTable(list, groups, refresh) {
+  return h("div", { class: "tablewrap" }, h("table", {},
+    h("thead", {}, h("tr", {},
+      ["colService", "colServer", "colGroup", "colStatus", "colHistory", "colActions"].map((k) => h("th", { text: t(k) })))),
+    h("tbody", {}, list.map((s) => serviceRow(s, groups, refresh)))));
+}
+
+function bar(cls, pct) {
+  const fill = h("i");
+  fill.style.width = Math.max(0, Math.min(100, pct)) + "%";
+  return h("div", { class: "bar " + cls }, fill);
+}
+
+function kpi(labelKey, value, suffix, pct, cls, left, right) {
+  return h("div", { class: "card" },
+    h("div", { class: "label", text: t(labelKey) }),
+    h("div", { class: "metric" }, String(value), suffix ? h("small", { text: suffix }) : null),
+    pct === null ? null : bar(cls, pct),
+    h("div", { class: "foot" }, h("span", { text: left }), h("span", { text: right })));
+}
+
+// Aggregate the services' own 24h history into hourly buckets: % of checks that passed.
+function availability(services) {
+  const N = 24, step = DAY_MS / N, start = Date.now() - DAY_MS;
+  const tot = new Array(N).fill(0), up = new Array(N).fill(0);
+  for (const s of services) {
+    if (!s.monitored) continue;
+    for (const r of s.history || []) {
+      const i = Math.floor((new Date(r.ts).getTime() - start) / step);
+      if (i < 0 || i >= N) continue;
+      tot[i]++;
+      if (r.ok) up[i]++;
+    }
+  }
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
+  return { pcts: tot.map((n, i) => (n ? Math.round(up[i] * 1000 / n) / 10 : null)),
+    avg: sum(tot) ? Math.round(sum(up) * 1000 / sum(tot)) / 10 : null, start, step };
+}
+
+function availabilityChart(services) {
+  const a = availability(services);
+  const chart = h("div", { class: "chart", role: "img", "aria-label": t("availability24") });
+  a.pcts.forEach((p, i) => {
+    const bucket = new Date(a.start + i * a.step).toLocaleTimeString(lang === "ar" ? "ar" : "en-GB",
+      { hour: "2-digit", minute: "2-digit", hour12: false });
+    const span = h("span", { class: p === null ? "none" : p >= 99 ? "" : p >= 90 ? "warn" : "bad",
+      title: bucket + " - " + (p === null ? t("noData") : p + "%") });
+    span.style.height = (p === null ? 4 : Math.max(p, 4)) + "%";
+    chart.append(span);
+  });
+  return h("div", { class: "card" }, h("h3", { text: t("availability24") }), chart,
+    h("div", { class: "foot" }, h("span", { text: t("availabilityAvg") }),
+      h("span", { text: a.avg === null ? t("noData") : a.avg + "%" })));
+}
+
+function attentionCard(monitored, groups) {
+  const items = monitored.filter((s) => s.ok !== true).sort((x, y) => (x.ok === false ? 0 : 1) - (y.ok === false ? 0 : 1));
+  const card = h("div", { class: "card" }, h("h3", { text: t("needsAttention") }));
+  if (!items.length) card.append(h("p", { class: "muted", text: t("attentionNone") }));
+  for (const s of items.slice(0, 10)) {
+    const g = groups.find((x) => x.name === s.grp);
+    const down = s.ok === false;
+    card.append(h("div", { class: "alert" }, h("span", { class: "dot " + (down ? "bad" : "pending") }),
+      h("div", { class: "n" }, h("b", { text: s.name }),
+        h("small", { text: [s.server, groupLabel(s, groups)].filter(Boolean).join(" - ") }),
+        down ? h("small", {}, statusLine(s)) : h("small", { text: t("pending") }),
+        down && g && g.fix_text ? h("small", {}, h("b", { text: t("fixLabel") + " " }), g.fix_text) : null)));
+  }
+  return card;
+}
+
+function serverStats(st, sv) {
+  const mine = st.services.filter((s) => s.server_id === sv.id);
+  const mon = mine.filter((s) => s.monitored);
+  const known = mon.filter((s) => s.ok !== null);
+  const down = known.filter((s) => !s.ok).length;
+  const up = known.length - down;
+  let cls = "ok", key = "stOk";
+  if (!known.length) { cls = ""; key = "stPending"; }
+  else if (down === known.length) { cls = "bad"; key = "stBad"; }
+  else if (down) { cls = "warn"; key = "stWarn"; }
+  return { total: mine.length, up, down, cls, key };
 }
 
 async function pageOverview(main) {
@@ -384,35 +482,56 @@ function overviewBody(st, refresh) {
   const monitored = st.services.filter((s) => s.monitored);
   const known = monitored.filter((s) => s.ok !== null);
   const down = known.filter((s) => !s.ok);
+  const up = known.length - down.length;
   let cls = "ok", key = "allGood";
-  if (!monitored.length) { cls = "unk"; key = "nothingYet"; }
-  else if (!known.length) { cls = "unk"; key = "checking"; }
+  if (!monitored.length) { cls = ""; key = "nothingYet"; }
+  else if (!known.length) { cls = ""; key = "checking"; }
   else if (down.length === known.length) { cls = "bad"; key = "allDown"; }
   else if (down.length) { cls = "warn"; key = "someIssues"; }
-  const wrap = h("div", {}, h("div", { class: "banner " + cls, text: t(key) }));
-  const grid = h("div", { class: "groups" });
+  const health = known.length ? Math.round(up * 100 / known.length) : null;
+  const hcls = health === null ? "" : health >= 100 ? "ok" : health >= 50 ? "warn" : "bad";
+  const pend = monitored.length - known.length;
+  const badServers = st.servers.filter((sv) => serverStats(st, sv).down > 0).length;
+  const wrap = h("div", {},
+    h("div", { class: "head" }, h("h2", { text: t("navOverview") }), pill(cls, t(key))),
+    h("div", { class: "grid four" },
+      kpi("kpiHealth", health === null ? "-" : health, health === null ? "" : "%", health === null ? 0 : health, hcls,
+        up + " " + t("upWord"), pend + " " + t("pendingWord")),
+      kpi("kpiServices", up, "/" + monitored.length, monitored.length ? up * 100 / monitored.length : 0, hcls,
+        t("monitoredWord"), pend + " " + t("pendingWord")),
+      kpi("kpiDown", down.length, "", known.length ? down.length * 100 / known.length : 0, down.length ? "bad" : "ok",
+        known.length + " " + t("monitoredWord"), down.length ? t("stBad") : t("stOk")),
+      kpi("kpiServers", st.servers.length, "", null, "", badServers + " " + t("withIssues"),
+        (st.servers.length - badServers) + " " + t("stOk"))),
+    h("div", { class: "grid two" }, availabilityChart(st.services), attentionCard(monitored, st.groups)));
+  const grid = h("div", { class: "grid groups" });
+  const PILLS = { ok: "ok", warn: "warn", bad: "bad" };
   for (const g of st.groups) {
-    const members = st.services.filter((s) => s.grp === g.name);
+    const members = st.services.filter((s) => s.grp === g.name && s.monitored);
+    const gup = members.filter((s) => s.ok === true).length;
     const body = { ok: g.ok_text, warn: g.warn_text, bad: g.bad_text }[g.state];
-    const card = h("div", { class: "gcard " + g.state },
+    const card = h("div", { class: "card" },
       h("div", { class: "gtop" }, h("h3", { text: g.name }),
-        h("span", { class: "tag " + g.state, text: t(GROUP_TAG[g.state] || "stEmpty") })));
+        pill(PILLS[g.state] || "", t(GROUP_TAG[g.state] || "stEmpty"))));
     if (g.state === "pending") card.append(h("p", { class: "muted", text: t("pendingText") }));
     else if (g.state === "empty") card.append(h("p", { class: "muted", text: t("emptyGroup") }));
     else if (body) card.append(h("p", { text: body }));
     if ((g.state === "bad" || g.state === "warn") && g.fix_text) {
       card.append(h("p", { class: "fix" }, h("b", { text: t("fixLabel") + " " }), g.fix_text));
     }
-    for (const s of members) card.append(serviceRow(s, st.groups, refresh));
+    if (members.length) {
+      card.append(bar(PILLS[g.state] || "", gup * 100 / members.length),
+        h("div", { class: "foot" }, h("span", { text: gup + "/" + members.length + " " + t("upWord") })));
+    }
     grid.append(card);
   }
   const loose = st.services.filter((s) => s.monitored && !st.groups.some((g) => g.name === s.grp));
   if (loose.length) {
-    const card = h("div", { class: "gcard unk" }, h("div", { class: "gtop" }, h("h3", { text: t("notSorted") })));
-    for (const s of loose) card.append(serviceRow(s, st.groups, refresh));
-    grid.append(card);
+    grid.append(h("div", { class: "card" }, h("div", { class: "gtop" }, h("h3", { text: t("notSorted") }),
+      pill("", loose.length + " " + t("services")))));
   }
-  wrap.append(grid);
+  wrap.append(grid, h("div", { class: "card" }, h("h3", { text: t("servicesTitle") }),
+    servicesTable(st.services, st.groups, refresh)));
   return wrap;
 }
 
@@ -421,14 +540,19 @@ function overviewBody(st, refresh) {
 async function pageServers(main) {
   const st = await guard(() => api("GET", "/api/status"));
   if (!st) return;
+  main.append(h("div", { class: "head" }, h("h2", { text: t("navServers") })));
   if (!st.servers.length) { main.append(h("p", { class: "muted", text: t("noServers") })); return; }
-  for (const sv of st.servers) {
-    const n = st.services.filter((s) => s.server_id === sv.id).length;
-    main.append(h("div", { class: "box" },
-      h("div", { class: "gtop" }, h("h3", { text: sv.name }),
-        h("button", { class: "btn secondary small", text: t("serverTitle"), onclick: () => go("server", sv.id) })),
-      h("p", { class: "muted", text: n + " " + t("services") })));
-  }
+  const rows = st.servers.map((sv) => {
+    const x = serverStats(st, sv);
+    return h("tr", {}, h("td", {}, h("b", { text: sv.name })), h("td", { text: String(x.total) }),
+      h("td", { text: String(x.up) }), h("td", { text: String(x.down) }),
+      h("td", {}, pill(x.cls, t(x.key))),
+      h("td", {}, h("button", { class: "btn secondary small", text: t("open"), onclick: () => go("server", sv.id) })));
+  });
+  main.append(h("div", { class: "card" }, h("div", { class: "tablewrap" }, h("table", {},
+    h("thead", {}, h("tr", {},
+      ["colServer", "services", "colUp", "colDown", "colStatus", "colActions"].map((k) => h("th", { text: t(k) })))),
+    h("tbody", {}, rows)))));
 }
 
 async function doRejoin(serverId) {
@@ -446,9 +570,8 @@ async function pageServer(main) {
   if (!sv) { go("servers"); return; }
   const list = st.services.filter((s) => s.server_id === id);
   const refresh = () => render();
-  const box = h("div", { class: "box" }, h("h2", { text: t("serverTitle") + ": " + sv.name }));
-  for (const s of list) box.append(serviceRow(s, st.groups, refresh));
-  main.append(box);
+  main.append(h("div", { class: "head" }, h("h2", { text: t("serverTitle") + ": " + sv.name })),
+    h("div", { class: "card mb" }, servicesTable(list, st.groups, refresh)));
 
   const output = h("div");
   const ssh = list.filter((s) => s.kind === "systemd" || s.kind === "docker");
@@ -468,12 +591,12 @@ async function pageServer(main) {
     } }));
     main.append(allow);
   }
-  main.append(h("div", { class: "box" },
-    h("button", { class: "btn secondary", text: t("rejoin"), onclick: () => doRejoin(id) }), " ",
+  main.append(h("div", { class: "box rowbtns" },
+    h("button", { class: "btn secondary", text: t("rejoin"), onclick: () => doRejoin(id) }),
     h("button", { class: "btn secondary", text: t("showUninstall"), onclick: async () => {
       const r = await guard(() => api("GET", "/api/servers/" + id + "/uninstall-command"));
       if (r) output.replaceChildren(cmdBox(t("uninstallCommand"), r.uninstall_command));
-    } }), " ",
+    } }),
     h("button", { class: "btn danger", text: t("removeServer"), onclick: () => confirmDialog(
       t("removeTitle"), t("removeBody"), async () => {
         const r = await guard(() => api("DELETE", "/api/servers/" + id));
@@ -481,7 +604,7 @@ async function pageServer(main) {
         toast(t("removed"));
         go("servers");
         dialog((close) => [h("h3", { i18n: "removed" }),
-          h("p", { class: "bad", i18n: "copyNow" }),
+          h("p", { class: "bad-text", i18n: "copyNow" }),
           cmdBox(t("uninstallCommand"), r.uninstall_command),
           h("menu", {}, h("button", { class: "btn secondary", i18n: "close", onclick: close }))]);
       }, true) })), output);

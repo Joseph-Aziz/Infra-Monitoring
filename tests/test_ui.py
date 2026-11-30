@@ -96,9 +96,24 @@ def test_boot_short_circuits_on_http_before_api_call():
 def test_overview_has_not_sorted_card_and_picker_uses_groups():
     js = (UI / "app.js").read_text(encoding="utf-8")
     body = js.split("function overviewBody")[1].split("// ---- servers")[0]
-    assert 't("notSorted")' in body and "st.groups.some" in body and "serviceRow(s, st.groups, refresh)" in body
+    assert 't("notSorted")' in body and "st.groups.some" in body and "servicesTable(st.services, st.groups, refresh)" in body
+    assert "serviceRow(s, groups, refresh)" in js.split("function servicesTable")[1].split("function bar")[0]
     wait = js.split("function waitForReport")[1].split("// ---- add check")[0]
     assert "dontWatch" in wait and "monitored: true, grp: pick.value" in wait and "monitored: false" in wait
     assert 'type: "checkbox"' not in wait
     en = _dict_keys("en")
     assert {"dontWatch", "notSorted", "kindHeadSystemd", "kindHeadDocker", "kindHeadPorts"} <= en
+
+
+def test_light_theme_and_dashboard_structure():
+    html = (UI / "index.html").read_text(encoding="utf-8")
+    js = (UI / "app.js").read_text(encoding="utf-8")
+    assert "--bg:#f4f7fb" in html and "prefers-color-scheme" not in html
+    assert "https://" not in html and "@import" not in html and "http-equiv" not in html
+    assert 'id="nav" class="tabs"' in html and "position:sticky" in html and "@media(max-width:600px)" in html
+    for fn in ("function kpi(", "function availability(", "function attentionCard(", "function servicesTable("):
+        assert fn in js
+    # no per-service CPU/RAM/backup metrics are invented
+    assert not re.search(r"\b(cpu|ram|backup)\b", js, re.I)
+    # logical properties only (RTL)
+    assert not re.search(r"(margin|padding|border)-(left|right)|text-align:\s*(left|right)", html.replace("direction:ltr;text-align:left", ""))
