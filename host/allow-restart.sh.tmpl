@@ -53,7 +53,20 @@ seen=$(openssl x509 -in "$TMP/dash.pem" -outform DER | sha256sum | cut -d' ' -f1
 SPKI=$(openssl x509 -in "$TMP/dash.pem" -pubkey -noout | openssl pkey -pubin -outform DER   | openssl dgst -sha256 -binary | base64)
 [ -n "$SPKI" ] || die "cannot compute the dashboard key pin"
 
-curl -fsS -k --pinnedpubkey "sha256//$SPKI" "$BASE_URL/join/$CODE/names" >"$TMP/names" \
+# curl older than 7.39 has no --pinnedpubkey: re-check the live key against the pin ourselves
+curl_help=$( { curl --help all; curl --help; } 2>/dev/null || true)
+case "$curl_help" in *--pinnedpubkey*) CURL_PINS=1 ;; *) CURL_PINS=0 ;; esac
+pcurl() {
+  if [ "$CURL_PINS" = 1 ]; then
+    curl -k --pinnedpubkey "sha256//$SPKI" "$@"
+    return
+  fi
+  live=$(openssl s_client -connect "$host:$port" -servername "$host" </dev/null 2>/dev/null     | openssl x509 -pubkey -noout 2>/dev/null | openssl pkey -pubin -outform DER 2>/dev/null     | openssl dgst -sha256 -binary | base64) || live=""
+  [ -n "$live" ] && [ "$live" = "$SPKI" ] || die "dashboard key does not match; stopping"
+  curl -k "$@"
+}
+
+pcurl -fsS "$BASE_URL/join/$CODE/names" >"$TMP/names" \
   || die "the dashboard did not accept this command (it may have expired)"
 
 # each line is +name (allow restart) or -name (remove restart); anything else is ignored
@@ -71,7 +84,7 @@ rewrite_units "$TMP/changes" "$CONF" >"$TMP/units"
 [ -s "$TMP/units" ] || die "refusing to install an empty units file"
 install -m 644 -o root -g root "$TMP/units" "$CONF"
 
-curl -fsS -k --pinnedpubkey "sha256//$SPKI" -X POST "$BASE_URL/join/$CODE/done" >/dev/null \
+pcurl -fsS -X POST "$BASE_URL/join/$CODE/done" >/dev/null \
   || die "updated this server, but the dashboard did not confirm"
 
 echo "Done. Restart permissions updated."

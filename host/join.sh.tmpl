@@ -41,6 +41,19 @@ seen=$(openssl x509 -in "$TMP/dash.pem" -outform DER | sha256sum | cut -d' ' -f1
 SPKI=$(openssl x509 -in "$TMP/dash.pem" -pubkey -noout | openssl pkey -pubin -outform DER   | openssl dgst -sha256 -binary | base64)
 [ -n "$SPKI" ] || die "cannot compute the dashboard key pin"
 
+# curl older than 7.39 has no --pinnedpubkey: re-check the live key against the pin ourselves
+curl_help=$( { curl --help all; curl --help; } 2>/dev/null || true)
+case "$curl_help" in *--pinnedpubkey*) CURL_PINS=1 ;; *) CURL_PINS=0 ;; esac
+pcurl() {
+  if [ "$CURL_PINS" = 1 ]; then
+    curl -k --pinnedpubkey "sha256//$SPKI" "$@"
+    return
+  fi
+  live=$(openssl s_client -connect "$host:$port" -servername "$host" </dev/null 2>/dev/null     | openssl x509 -pubkey -noout 2>/dev/null | openssl pkey -pubin -outform DER 2>/dev/null     | openssl dgst -sha256 -binary | base64) || live=""
+  [ -n "$live" ] && [ "$live" = "$SPKI" ] || die "dashboard key does not match; stopping"
+  curl -k "$@"
+}
+
 # --- 2. user, wrapper, units file
 if ! id "$USER_NAME" >/dev/null 2>&1; then
   useradd --system --create-home --home-dir /var/lib/churchmon --shell /bin/sh "$USER_NAME"
@@ -124,7 +137,7 @@ host_key=$(awk '{print $1 " " $2}' /etc/ssh/ssh_host_ed25519_key.pub)
   printf '],"ports":[%s]}' "$ports"
 } >"$TMP/report.json"
 
-curl -fsS -k --pinnedpubkey "sha256//$SPKI" -H 'Content-Type: application/json' \
+pcurl -fsS -H 'Content-Type: application/json' \
   --data-binary @"$TMP/report.json" "$BASE_URL/join/$CODE/report" >/dev/null \
   || die "the dashboard did not accept the report (the command may have expired)"
 

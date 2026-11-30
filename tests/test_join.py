@@ -362,8 +362,17 @@ def test_scripts_pin_public_key_not_cacert(seeded):
     for name, text in _rendered_scripts(seeded).items():
         assert "--cacert" not in text, name
         assert 'SPKI=$(openssl x509 -in "$TMP/dash.pem" -pubkey -noout' in text.replace("\\n  ", "")
-        assert text.count("--pinnedpubkey") == text.count("curl -fsS"), name
-        assert '-k --pinnedpubkey "sha256//$SPKI"' in text
+        # every dashboard call goes through pcurl; --pinnedpubkey is used only in the helper
+        assert "curl -fsS" not in text.replace("pcurl -fsS", ""), name
+        assert "pcurl -fsS" in text, name
+        helper = re.search(r"^pcurl\(\) \{\n.*?^\}\n", text, re.S | re.M).group(0)
+        outside = text.replace(helper, "")
+        assert outside.count("--pinnedpubkey") == 2, name  # detection comment and case only
+        assert "curl -k --pinnedpubkey" not in outside, name
+        assert '-k --pinnedpubkey "sha256//$SPKI"' in helper
+        # old-curl fallback: re-fetch the live cert, compare its SPKI, then plain curl -k
+        assert "openssl s_client" in helper and 'die "dashboard key does not match' in helper
+        assert 'curl -k "$@"' in helper
         # the fingerprint check still comes first
         assert text.index("certificate does not match") < text.index("SPKI=$(")
 
@@ -401,17 +410,21 @@ def test_pinned_curl_against_live_tls_server(seeded, tmp_path):
     try:
         text = _rendered_scripts(seeded)["join"]
         spki_block = re.search(r'^SPKI=\$\(.*?\)\n', text, re.S | re.M).group(0)
-        curl_flags = re.search(r'curl (-fsS) (-k --pinnedpubkey "sha256//\$SPKI")', text)
-        assert curl_flags
-        url = f"https://127.0.0.1:{srv.server_address[1]}/"
-        # run the script's own SPKI lines, then its own curl flags
-        body = (f'TMP={tmp_path.as_posix()}\ncp {crt.as_posix()} "$TMP/dash.pem"\n{spki_block}'
-                f'curl {curl_flags.group(1)} --max-time 10 {curl_flags.group(2)} {url}\n')
-        good = subprocess.run(["bash", "-c", body], capture_output=True, text=True)
-        assert good.returncode == 0 and good.stdout == "ok", good.stderr
-        bad = subprocess.run(["bash", "-c", body.replace('sha256//$SPKI', 'sha256//' + "A" * 43 + "=")],
-                             capture_output=True, text=True)
-        assert bad.returncode != 0 and bad.stdout == ""
+        helper = re.search(r"^pcurl\(\) \{\n.*?^\}\n", text, re.S | re.M).group(0)
+        detect = re.search(r"^curl_help=.*?^case .*?\n", text, re.S | re.M).group(0)
+        port = srv.server_address[1]
+        url = f"https://127.0.0.1:{port}/"
+        # run the script's own SPKI lines, detection and helper
+        pre = (f'die() {{ echo "$*" >&2; exit 1; }}\nTMP={tmp_path.as_posix()}\n'
+               f'cp {crt.as_posix()} "$TMP/dash.pem"\nhost=127.0.0.1\nport={port}\n'
+               f'{spki_block}{detect}{helper}\n')
+        call = f'pcurl -fsS --max-time 10 {url}\n'
+        for force in ("", "CURL_PINS=0\n"):  # native pinning, then the old-curl fallback
+            good = subprocess.run(["bash", "-c", pre + force + call], capture_output=True, text=True)
+            assert good.returncode == 0 and good.stdout == "ok", good.stderr
+            bad = subprocess.run(["bash", "-c", pre + "SPKI=" + "A" * 43 + "=\n" + force + call],
+                                 capture_output=True, text=True)
+            assert bad.returncode != 0 and bad.stdout == ""
     finally:
         srv.shutdown()
 
