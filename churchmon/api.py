@@ -303,11 +303,11 @@ def restart(service_id: int, conn: sqlite3.Connection = Depends(get_conn)):
 
 class GroupIn(BaseModel):
     id: int
-    name: str = Field(min_length=1, max_length=100)
-    ok_text: str = Field(default="", max_length=300)
-    warn_text: str = Field(default="", max_length=300)
-    bad_text: str = Field(default="", max_length=300)
-    fix_text: str = Field(default="", max_length=300)
+    name: str | None = Field(default=None, max_length=100)
+    ok_text: str | None = Field(default=None, max_length=300)
+    warn_text: str | None = Field(default=None, max_length=300)
+    bad_text: str | None = Field(default=None, max_length=300)
+    fix_text: str | None = Field(default=None, max_length=300)
 
 
 @router.get("/groups")
@@ -325,13 +325,19 @@ def put_groups(body: list[GroupIn], conn: sqlite3.Connection = Depends(get_conn)
     try:
         join._begin(conn)
         for i, g in enumerate(body):
-            name = g.name.strip()
-            if not name:
-                raise HTTPException(422, "Group name required")
-            conn.execute("UPDATE groups SET name=?, ok_text=?, warn_text=?, bad_text=?, fix_text=?, ord=? "
-                         "WHERE id=?", (name, g.ok_text, g.warn_text, g.bad_text, g.fix_text, i, g.id))
-            if name != existing[g.id]:
-                conn.execute("UPDATE services SET grp = ? WHERE grp = ?", (name, existing[g.id]))
+            sets, args = ["ord = ?"], [i]
+            for col in ("name", "ok_text", "warn_text", "bad_text", "fix_text"):
+                if col in g.model_fields_set and getattr(g, col) is not None:
+                    val = getattr(g, col).strip() if col == "name" else getattr(g, col)
+                    if col == "name" and not val:
+                        raise HTTPException(422, "Group name required")
+                    sets.append(f"{col} = ?")
+                    args.append(val)
+            conn.execute(f"UPDATE groups SET {', '.join(sets)} WHERE id = ?", (*args, g.id))
+            if "name" in sets[1:] or any(s.startswith("name") for s in sets):
+                new = args[sets.index("name = ?")]
+                if new != existing[g.id]:
+                    conn.execute("UPDATE services SET grp = ? WHERE grp = ?", (new, existing[g.id]))
         conn.commit()
     except sqlite3.IntegrityError:
         conn.rollback()
@@ -339,6 +345,7 @@ def put_groups(body: list[GroupIn], conn: sqlite3.Connection = Depends(get_conn)
     except BaseException:
         conn.rollback()
         raise
+    audit(conn, "update_groups", f"{len(body)} groups", "ok")
     return {"ok": True}
 
 

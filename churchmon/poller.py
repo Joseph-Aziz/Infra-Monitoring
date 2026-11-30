@@ -53,7 +53,7 @@ def run_once(conn, now: datetime | None = None) -> None:
 def loop(db_path: str, interval: int = 60, stop: threading.Event | None = None) -> None:
     """Blocking poll loop with its own connection. Run in a dedicated thread."""
     stop = stop or threading.Event()
-    conn = db.connect(db_path)
+    conn = db.connect(db_path, init=False)  # schema is created once by create_app
     try:
         while not stop.is_set():
             try:

@@ -241,9 +241,44 @@ def test_audit_limit(admin, conn):
     assert admin.get("/api/audit?limit=0").status_code == 422
 
 
-def test_join_routes_https_only(app):
-    plain = TestClient(app, base_url="http://testserver")
+def test_http_listener_scope(app, admin):
+    cookie = "; ".join(f"{k}={v}" for k, v in admin.cookies.items())
+    plain = TestClient(app, base_url="http://testserver", headers={"Cookie": cookie, "X-CSRF": admin.headers["X-CSRF"]})
     assert plain.get("/join/abcdefghijklmnopqrstuvwx/script").status_code == 404
     assert plain.get("/health").status_code == 200
+    assert plain.get("/api/health").status_code == 200
+    assert plain.get("/api/status").status_code == 200
+    assert plain.post("/api/login", json={"password": "x"}).status_code == 404
+    assert plain.post("/api/setup", json={}).status_code == 404
+    assert plain.get("/api/csrf").status_code == 404
+    assert plain.get("/api/audit").status_code == 404
+    assert plain.get("/api/groups").status_code == 404
+    assert plain.post("/api/restart/1").status_code == 404
     secure = TestClient(app, base_url="https://testserver")
     assert secure.get("/join/abcdefghijklmnopqrstuvwx/script").status_code == 410
+
+
+@pytest.mark.parametrize("method,url", [
+    ("post", "/api/servers"), ("delete", "/api/servers/1"), ("post", "/api/servers/1/rejoin"),
+    ("post", "/api/servers/1/allow-restart"), ("post", "/api/services"), ("patch", "/api/services/1"),
+    ("post", "/api/restart/1"), ("put", "/api/groups"), ("post", "/api/join-codes")])
+def test_non_get_requires_csrf(admin, method, url):
+    admin.headers.pop("X-CSRF")
+    assert getattr(admin, method)(url).status_code == 403
+
+
+def test_mixed_pending_ok_group_not_pending(admin, conn, server):
+    conn.execute("UPDATE services SET grp = 'Website'")
+    conn.execute("INSERT INTO results VALUES (?, '2026-11-30T10:00:00Z', 1, 'active')", (svc_id(conn, "nginx"),))
+    conn.commit()
+    g = {x["name"]: x for x in admin.get("/api/status").json()["groups"]}
+    assert g["Website"]["state"] == "ok"  # db is still pending, nginx ok
+
+
+def test_put_groups_partial_and_audited(admin, conn):
+    g = admin.get("/api/groups").json()
+    before = g[0]["ok_text"]
+    assert admin.put("/api/groups", json=[{"id": g[0]["id"], "name": "Renamed"}]).status_code == 200
+    row = conn.execute("SELECT name, ok_text FROM groups WHERE id=?", (g[0]["id"],)).fetchone()
+    assert tuple(row) == ("Renamed", before)
+    assert conn.execute("SELECT action FROM audit WHERE action='update_groups'").fetchone()

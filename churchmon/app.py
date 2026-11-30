@@ -13,6 +13,17 @@ from churchmon import api, auth, bootstrap, checks, db, join, poller
 POLL_INTERVAL = 60
 
 
+HTTP_PATHS = {"/", "/health", "/api/health", "/api/status"}
+HTTP_PREFIXES = ("/static/",)
+
+
+def _http_allowed(request: Request) -> bool:
+    if request.method not in ("GET", "HEAD"):
+        return False
+    path = request.url.path
+    return path in HTTP_PATHS or path.startswith(HTTP_PREFIXES)
+
+
 def create_app(data_dir: Path, poll: bool = True) -> FastAPI:
     """Prepare storage once (schema, TLS cert, SSH key, settings), then build the app."""
     data_dir = Path(data_dir)
@@ -50,15 +61,18 @@ def create_app(data_dir: Path, poll: bool = True) -> FastAPI:
     app.state.data_dir = str(data_dir)
 
     @app.middleware("http")
-    async def join_https_only(request: Request, call_next):
-        # the HTTP listener (8080) is for the page behind a proxy; host scripts must use TLS
-        if request.url.path.startswith("/join/") and request.url.scheme != "https":
+    async def https_only(request: Request, call_next):
+        # The plain-HTTP listener (8080) serves only the read-only page and its status.
+        # Admin, auth and join routes never travel in cleartext.
+        if request.url.scheme != "https" and not _http_allowed(request):
             return JSONResponse({"detail": "Not found"}, status_code=404)
         return await call_next(request)
 
     @app.get("/health")
     def health():
         return {"ok": True}
+
+    app.add_api_route("/api/health", health, methods=["GET"])
 
     app.include_router(auth.router)
     app.include_router(join.router)
@@ -73,7 +87,16 @@ async def _serve(app: FastAPI, data_dir: Path) -> None:
                                           ssl_certfile=str(tls / "cert.pem"), ssl_keyfile=str(tls / "key.pem")))
     http = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=8080, log_level="info",
                                          lifespan="off"))  # only the HTTPS server runs the poller
-    await asyncio.gather(https.serve(), http.serve())
+    tasks = [asyncio.create_task(https.serve()), asyncio.create_task(http.serve())]
+    done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+    for srv in (https, http):  # one stopped or failed: stop the other cleanly
+        srv.should_exit = True
+    if pending:
+        await asyncio.wait(pending, timeout=10)
+    for t in pending:
+        t.cancel()
+    for t in done:
+        t.result()  # re-raise the failure
 
 
 def main() -> None:
