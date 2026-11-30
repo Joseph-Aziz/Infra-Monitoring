@@ -1,0 +1,10 @@
+.git
+.github
+.superpowers
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+data
+tests
+docs
