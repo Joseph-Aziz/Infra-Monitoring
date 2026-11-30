@@ -12,6 +12,12 @@
 curl -fsSL https://raw.githubusercontent.com/Joseph-Aziz/Infra-Monitoring/master/install.sh | bash
 ```
 
+لو المنفذ 8443 أو 8080 مستخدم على الجهاز، اختر منافذ أخرى:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Joseph-Aziz/Infra-Monitoring/master/install.sh | INFRAMON_HTTPS_PORT=18443 INFRAMON_HTTP_PORT=18080 bash
+```
+
 يكتب السكربت الملف `~/infra-monitor/docker-compose.yml` ويشغّل الحاوية ويطبع العنوان
 `https://<lan-ip>:8443`. افتحه وأكمل معالج الإعداد (اسم المؤسسة وكلمة مرور المدير).
 سيحذّر المتصفح من الشهادة الموقّعة ذاتياً، وهذا متوقع في أول زيارة.

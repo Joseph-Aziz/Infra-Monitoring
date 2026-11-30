@@ -4,6 +4,8 @@ set -euo pipefail
 
 IMAGE="${INFRAMON_IMAGE:-ghcr.io/joseph-aziz/infra-monitor:latest}"
 DIR="${INFRAMON_DIR:-$HOME/infra-monitor}"
+HTTPS_PORT="${INFRAMON_HTTPS_PORT:-8443}"
+HTTP_PORT="${INFRAMON_HTTP_PORT:-8080}"
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "Docker is not installed. Install it first: https://docs.docker.com/engine/install/" >&2
@@ -21,8 +23,8 @@ services:
     image: ${IMAGE}
     restart: unless-stopped
     ports:
-      - "8443:8443"
-      - "8080:8080"
+      - "${HTTPS_PORT}:8443"
+      - "${HTTP_PORT}:8080"
     volumes:
       - ./data:/data
     healthcheck:
@@ -41,5 +43,5 @@ ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($
 [ -n "$ip" ] || ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
 echo
 echo "Infra Monitor is starting."
-echo "Open https://${ip:-<this-machine-ip>}:8443 and complete the setup."
+echo "Open https://${ip:-<this-machine-ip>}:${HTTPS_PORT} and complete the setup."
 echo "Your browser will warn about the self-signed certificate; that is expected."

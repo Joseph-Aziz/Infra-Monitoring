@@ -12,6 +12,12 @@ You need a Linux machine with Docker and the Docker Compose plugin.
 curl -fsSL https://raw.githubusercontent.com/Joseph-Aziz/Infra-Monitoring/master/install.sh | bash
 ```
 
+If port 8443 or 8080 is already taken on the host, pick other host ports:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Joseph-Aziz/Infra-Monitoring/master/install.sh | INFRAMON_HTTPS_PORT=18443 INFRAMON_HTTP_PORT=18080 bash
+```
+
 The script writes `~/infra-monitor/docker-compose.yml`, starts the container and prints
 `https://<lan-ip>:8443`. Open it and complete the setup wizard (organization name and admin password).
 The browser will warn about the self-signed certificate; that is expected on first visit.
