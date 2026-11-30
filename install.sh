@@ -25,6 +25,8 @@ services:
     ports:
       - "${HTTPS_PORT}:8443"
       - "${HTTP_PORT}:8080"
+    environment:
+      INFRAMON_HTTPS_PORT: "${HTTPS_PORT}"
     volumes:
       - ./data:/data
     healthcheck:

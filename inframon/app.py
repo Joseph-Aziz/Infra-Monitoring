@@ -72,7 +72,8 @@ def create_app(data_dir: Path, poll: bool = True) -> FastAPI:
 
     @app.get("/health")
     def health():
-        return {"ok": True}
+        # https_port is the host-side port (set by install.sh) so the HTTP notice can link to it.
+        return {"ok": True, "https_port": _https_port()}
 
     app.add_api_route("/api/health", health, methods=["GET"])
 
@@ -86,6 +87,14 @@ def create_app(data_dir: Path, poll: bool = True) -> FastAPI:
     app.include_router(join.router)
     app.include_router(api.router)
     return app
+
+
+def _https_port() -> int:
+    try:
+        port = int(os.environ.get("INFRAMON_HTTPS_PORT", "8443"))
+    except ValueError:
+        return 8443
+    return port if 0 < port < 65536 else 8443
 
 
 def make_configs(app: FastAPI, data_dir: Path):

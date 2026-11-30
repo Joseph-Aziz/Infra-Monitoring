@@ -57,7 +57,7 @@ def svc_id(conn, name):
 
 
 def test_startup_writes_settings_and_health(app, client, conn):
-    assert client.get("/health").json() == {"ok": True}
+    assert client.get("/health").json() == {"ok": True, "https_port": 8443}
     s = dict(conn.execute("SELECT key, value FROM settings").fetchall())
     assert s["tls_fingerprint"] == "ab" * 32 and s["ssh_pubkey"] == PUB
     assert app.state.db_path
@@ -426,3 +426,10 @@ def test_status_exposes_docker_details(admin, conn, server):
     by = {s["id"]: s for s in admin.get("/api/status").json()["services"]}
     assert by[d]["docker"] == info and by[bare]["docker"] is None
     assert by[svc_id(conn, "nginx")]["docker"] is None
+
+
+def test_health_reports_host_https_port(client, monkeypatch):
+    monkeypatch.setenv("INFRAMON_HTTPS_PORT", "18443")
+    assert client.get("/health").json()["https_port"] == 18443
+    monkeypatch.setenv("INFRAMON_HTTPS_PORT", "junk")
+    assert client.get("/health").json()["https_port"] == 8443

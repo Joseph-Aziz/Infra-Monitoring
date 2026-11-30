@@ -32,7 +32,7 @@ def test_install_sh_compose_heredoc_matches_compose_file():
     start = script.index("<<COMPOSE")
     end = script.index("\nCOMPOSE\n", start)
     heredoc = script[start:end]
-    for needle in ("8443:8443", "8080:8080", "./data:/data", "healthcheck", "/health"):
+    for needle in ("${HTTPS_PORT}:8443", "${HTTP_PORT}:8080", "INFRAMON_HTTPS_PORT", "./data:/data", "healthcheck", "/health"):
         assert needle in heredoc
     compose = (ROOT / "docker-compose.yml").read_text()
     # same healthcheck command in both

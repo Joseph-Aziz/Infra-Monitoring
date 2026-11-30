@@ -284,8 +284,12 @@ function renderAuth() {
 
 function httpNotice() {
   if (location.protocol !== "http:") return null;
-  const url = "https://" + location.hostname + ":8443/";
-  return h("p", { class: "muted" }, t("httpNotice") + " ", h("a", { href: url, text: url }));
+  const link = (port) => "https://" + location.hostname + ":" + port + "/";
+  const a = h("a", { href: link(8443), text: link(8443) });
+  fetch("/health").then((r) => r.json()).then((j) => {
+    if (Number.isInteger(j.https_port)) { a.href = link(j.https_port); a.textContent = a.href; }
+  }).catch(() => {});
+  return h("p", { class: "muted" }, t("httpNotice") + " ", a);
 }
 
 function pageSetup(main) {
