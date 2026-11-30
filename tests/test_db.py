@@ -37,3 +37,19 @@ def test_seed_groups_adds_containers_to_existing_db(tmp_path):
     conn.execute("DELETE FROM groups WHERE name = 'Containers'")
     db.seed_groups(conn)  # deliberate delete stays deleted
     assert conn.execute("SELECT COUNT(*) FROM groups").fetchone()[0] == 1
+
+
+def test_migration_adds_metric_columns(tmp_path):
+    import sqlite3
+    path = str(tmp_path / "old.db")
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE servers (id INTEGER PRIMARY KEY, name TEXT NOT NULL, ip TEXT, host_key TEXT, "
+                "created_at TEXT, reviewed INTEGER NOT NULL DEFAULT 0)")
+    old.execute("INSERT INTO servers(name) VALUES ('a')")
+    old.commit()
+    old.close()
+    conn = db.connect(path)
+    db.connect(path)  # idempotent
+    row = conn.execute("SELECT * FROM servers").fetchone()
+    for col in ("cpu_pct", "mem_used", "mem_total", "disk_used", "disk_total", "ncpu", "metrics_at"):
+        assert row[col] is None

@@ -272,7 +272,10 @@ def test_status_history_and_servers(admin, conn, server):
     hist = {s["name"]: s for s in r["services"]}["nginx"]["history"]
     assert [h["ok"] for h in hist] == [False, True] and set(hist[0]) == {"ts", "ok"}
     assert {s["name"]: s for s in r["services"]}["db"]["history"] == []
-    assert {"id": empty, "name": "fresh", "host": None, "reviewed": False} in r["servers"] and len(r["servers"]) == 2
+    fresh = {x["id"]: x for x in r["servers"]}[empty]
+    assert fresh["name"] == "fresh" and fresh["host"] is None and fresh["reviewed"] is False
+    assert fresh["cpu_pct"] is None and fresh["mem_total"] is None and fresh["metrics_at"] is None
+    assert len(r["servers"]) == 2 and r["thresholds"] == {"warn": 75, "crit": 90}
     assert {x["name"]: x for x in r["servers"]}["web1"]["host"] == "192.0.2.10"
 
 
@@ -385,3 +388,12 @@ def test_reviewed_migration_marks_existing_servers(tmp_path):
     assert c.execute("SELECT reviewed FROM servers").fetchone()[0] == 1
     c.execute("INSERT INTO servers(name) VALUES ('new')")
     assert c.execute("SELECT reviewed FROM servers WHERE name = 'new'").fetchone()[0] == 0
+
+
+def test_status_includes_server_metrics(admin, conn, server):
+    conn.execute("UPDATE servers SET cpu_pct=45.5, mem_used=7, mem_total=16, disk_used=1, disk_total=2, "
+                 "ncpu=4, metrics_at='2026-01-01T00:00:00Z' WHERE id=?", (server,))
+    conn.commit()
+    sv = {x["id"]: x for x in admin.get("/api/status").json()["servers"]}[server]
+    assert (sv["cpu_pct"], sv["mem_used"], sv["mem_total"], sv["disk_used"], sv["disk_total"], sv["ncpu"])         == (45.5, 7, 16, 1, 2, 4)
+    assert sv["metrics_at"] == "2026-01-01T00:00:00Z"

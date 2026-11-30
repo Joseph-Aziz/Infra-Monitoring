@@ -434,10 +434,30 @@ function availabilityChart(services) {
       h("span", { text: a.avg === null ? t("noData") : a.avg + "%" })));
 }
 
-function attentionCard(monitored, groups) {
+// Resource alerts: one entry per server metric at or above the warn threshold.
+function metricAlerts(st) {
+  const th = st.thresholds || { warn: 75, crit: 90 };
+  const out = [];
+  for (const sv of st.servers) {
+    const pairs = [["alertCpu", sv.cpu_pct], ["alertRam", sv.mem_total ? sv.mem_used * 100 / sv.mem_total : null],
+      ["alertDisk", sv.disk_total ? sv.disk_used * 100 / sv.disk_total : null]];
+    for (const [key, pct] of pairs) {
+      if (pct === null || pct === undefined || pct < th.warn) continue;
+      out.push({ server: sv.name, key, pct: Math.round(pct), crit: pct >= th.crit });
+    }
+  }
+  return out.sort((a, b) => Number(b.crit) - Number(a.crit));
+}
+
+function attentionCard(monitored, groups, alerts) {
   const items = monitored.filter((s) => s.ok !== true).sort((x, y) => (x.ok === false ? 0 : 1) - (y.ok === false ? 0 : 1));
   const card = h("div", { class: "card" }, h("h3", { text: t("needsAttention") }));
-  if (!items.length) card.append(h("p", { class: "muted", text: t("attentionNone") }));
+  for (const a of alerts || []) {
+    card.append(h("div", { class: "alert" }, h("span", { class: "dot " + (a.crit ? "bad" : "pending") }),
+      h("div", { class: "n" }, h("b", { text: a.server }),
+        h("small", { text: t(a.key) + " " + a.pct + "% - " + t(a.crit ? "levelCritical" : "levelWarning") }))));
+  }
+  if (!items.length && !(alerts || []).length) card.append(h("p", { class: "muted", text: t("attentionNone") }));
   for (const s of items.slice(0, 10)) {
     const g = groups.find((x) => x.name === s.grp);
     const down = s.ok === false;
@@ -506,7 +526,7 @@ function overviewBody(st, refresh) {
         known.length + " " + t("monitoredWord"), down.length ? t("stBad") : t("stOk")),
       kpi("kpiServers", st.servers.length, "", null, "", badServers + " " + t("withIssues"),
         (st.servers.length - badServers) + " " + t("stOk"))),
-    h("div", { class: "grid two" }, availabilityChart(st.services), attentionCard(monitored, st.groups)));
+    h("div", { class: "grid two" }, availabilityChart(st.services), attentionCard(monitored, st.groups, metricAlerts(st))));
   const grid = h("div", { class: "grid groups" });
   const PILLS = { ok: "ok", warn: "warn", bad: "bad" };
   for (const g of st.groups) {

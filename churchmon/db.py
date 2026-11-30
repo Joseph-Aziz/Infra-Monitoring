@@ -16,7 +16,14 @@ CREATE TABLE IF NOT EXISTS servers (
     ip TEXT,
     host_key TEXT,
     created_at TEXT,
-    reviewed INTEGER NOT NULL DEFAULT 0
+    reviewed INTEGER NOT NULL DEFAULT 0,
+    cpu_pct REAL,
+    mem_used INTEGER,
+    mem_total INTEGER,
+    disk_used INTEGER,
+    disk_total INTEGER,
+    ncpu INTEGER,
+    metrics_at TEXT
 );
 CREATE TABLE IF NOT EXISTS services (
     id INTEGER PRIMARY KEY,
@@ -97,6 +104,11 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "reviewed" not in scols:
         conn.execute("ALTER TABLE servers ADD COLUMN reviewed INTEGER NOT NULL DEFAULT 0")
         conn.execute("UPDATE servers SET reviewed = 1")  # servers set up before the picker popup
+    for col, typ in (("cpu_pct", "REAL"), ("mem_used", "INTEGER"), ("mem_total", "INTEGER"),
+                     ("disk_used", "INTEGER"), ("disk_total", "INTEGER"), ("ncpu", "INTEGER"),
+                     ("metrics_at", "TEXT")):
+        if col not in scols:
+            conn.execute(f"ALTER TABLE servers ADD COLUMN {col} {typ}")  # latest values only
 
 
 def connect(path: str, init: bool = True) -> sqlite3.Connection:

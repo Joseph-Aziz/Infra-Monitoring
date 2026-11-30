@@ -1,6 +1,6 @@
 """Read-only service checks. Each check returns (ok: bool, detail: str).
 
-SSH kinds only ever send `status <name>`, `restart <name>` or `list` to the
+SSH kinds only ever send `status <name>`, `restart <name>`, `list` or `metrics` to the
 host's forced-command wrapper (churchmon-ctl).
 """
 import os
@@ -11,6 +11,8 @@ import subprocess
 import tempfile
 
 import httpx
+
+from . import metrics
 
 DATA_DIR = os.environ.get("CHURCHMON_DATA", "/data")  # module setting; tests override
 SSH_USER = "churchmon"
@@ -75,7 +77,8 @@ def ssh_ctl(server, command: str, timeout: int = SSH_TIMEOUT) -> tuple[str, str,
     if BAD_CHARS.search(server["ip"]) or any(c in key for c in (chr(10), chr(13))):
         raise ValueError("invalid server address")
     action, _, name = command.partition(" ")
-    if action not in ("status", "restart", "list") or (action == "list") != (name == "") \
+    if action not in ("status", "restart", "list", "metrics") \
+            or (action in ("list", "metrics")) != (name == "") \
             or (name and not NAME_RE.fullmatch(name)):
         raise ValueError("invalid ssh command")
     fd, known = tempfile.mkstemp(prefix="churchmon-kh-")  # mode 0600
@@ -101,6 +104,16 @@ def ssh_ctl(server, command: str, timeout: int = SSH_TIMEOUT) -> tuple[str, str,
             os.unlink(known)
         except OSError:
             pass
+
+
+def collect_metrics(server) -> dict | None:
+    """CPU/RAM/disk of a host via the wrapper's read-only `metrics` command, or None on any failure
+    (unpinned, unreachable, old wrapper without the command, garbage output)."""
+    try:
+        out, _err, rc = ssh_ctl(server, "metrics")
+    except Exception:
+        return None
+    return metrics.parse(out) if rc == 0 else None
 
 
 def check_ssh(svc, server) -> tuple[bool, str]:

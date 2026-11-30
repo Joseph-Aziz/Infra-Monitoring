@@ -2,9 +2,10 @@
 # Forced command for the "churchmon" user on each monitored host.
 # Install as /usr/local/bin/churchmon-ctl (root:root, mode 755).
 # The dashboard's SSH key runs only this script, never a shell.
-# SSH_ORIGINAL_COMMAND must be exactly: status <name> | restart <name> | list
+# SSH_ORIGINAL_COMMAND must be exactly: status <name> | restart <name> | list | metrics
 # Kinds: systemd, docker. The units file is the only authority on what may be
 # checked or restarted; restart needs a trailing "restart" flag on the line.
+# metrics prints one read-only line (CPU %, RAM/disk in kB, CPU count); no sudo, no config.
 # Exit codes: 0 ok, 1 tool failed, 2 usage, 3 unknown service, 4 bad config,
 # 5 not allowed. Tool exit codes are never passed through: status always exits 0
 # and prints the state; a failed restart prints "failed" and exits 1.
@@ -13,7 +14,7 @@ set -euo pipefail
 CONF="${CHURCHMON_UNITS:-/etc/churchmon/units}"   # <name> <systemd|docker> <target> [restart]
 
 usage() {
-  echo "usage: status <name> | restart <name> | list" >&2
+  echo "usage: status <name> | restart <name> | list | metrics" >&2
   exit 2
 }
 
@@ -26,6 +27,35 @@ if [[ "$action" == "list" ]]; then
   [[ -z "$name" ]] || usage
   [[ -r "$CONF" ]] || { echo "bad config" >&2; exit 4; }
   cat -- "$CONF"
+  exit 0
+fi
+
+if [[ "$action" == "metrics" ]]; then
+  [[ -z "$name" ]] || usage
+  P="${CHURCHMON_PROC:-/proc}"
+  ncpu=$(nproc 2>/dev/null || grep -c '^processor' "$P/cpuinfo" 2>/dev/null || true)
+  [[ "$ncpu" =~ ^[0-9]+$ && "$ncpu" -gt 0 ]] || ncpu=0
+  sample() { awk '/^cpu /{t=0; for (i = 2; i <= NF; i++) t += $i; print t, $5 + $6; exit}' "$P/stat" 2>/dev/null || true; }
+  cpu="-"
+  s1=$(sample)
+  if [[ -n "$s1" ]]; then
+    sleep "${CHURCHMON_CPU_INTERVAL:-1}" 2>/dev/null || true
+    s2=$(sample)
+    if [[ -n "$s2" ]]; then
+      cpu=$(awk -v a="$s1" -v b="$s2" 'BEGIN {
+        split(a, x, " "); split(b, y, " "); dt = y[1] - x[1]; di = y[2] - x[2]
+        if (dt > 0) printf "%.1f", (dt - di) * 100 / dt; else print "-" }')
+    fi
+  elif [[ "$ncpu" -gt 0 ]]; then
+    cpu=$(awk -v n="$ncpu" '{ p = $1 * 100 / n; if (p > 100) p = 100; printf "%.1f", p; exit }' "$P/loadavg" 2>/dev/null || true)
+    [[ -n "$cpu" ]] || cpu="-"
+  fi
+  mem=$(awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} END{ if (t > 0 && a != "") print t - a, t }' "$P/meminfo" 2>/dev/null || true)
+  disk=$(df -P -k / 2>/dev/null | awk 'NR == 2 { print $3, $2 }' || true)
+  mu="-" mt="-" du="-" dt="-"
+  [[ -z "$mem" ]] || read -r mu mt <<<"$mem" || true
+  [[ -z "$disk" ]] || read -r du dt <<<"$disk" || true
+  echo "cpu=$cpu mem_used=$mu mem_total=$mt disk_used=$du disk_total=$dt ncpu=$ncpu"
   exit 0
 fi
 

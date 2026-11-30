@@ -131,7 +131,6 @@ def test_light_theme_and_dashboard_structure():
     assert 'id="nav" class="tabs"' in html and "position:sticky" in html and "@media(max-width:600px)" in html
     for fn in ("function kpi(", "function availability(", "function attentionCard(", "function servicesTable("):
         assert fn in js
-    # no per-service CPU/RAM/backup metrics are invented
-    assert not re.search(r"\b(cpu|ram|backup)\b", js, re.I)
+    assert "function metricAlerts(" in js and "st.thresholds" in js
     # logical properties only (RTL)
     assert not re.search(r"(margin|padding|border)-(left|right)|text-align:\s*(left|right)", html.replace("direction:ltr;text-align:left", ""))

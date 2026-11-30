@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from churchmon import classify, join, poller
+from churchmon import classify, join, metrics, poller
 from churchmon.auth import get_conn, require_admin_csrf
 from churchmon.checks import NAME_RE, ssh_ctl
 
@@ -100,7 +100,7 @@ def _uninstall_command() -> str:
 @router.get("/status")
 def get_status(conn: sqlite3.Connection = Depends(get_conn)):
     st = poller.status(conn)
-    srows = conn.execute("SELECT id, name, ip, reviewed FROM servers").fetchall()
+    srows = conn.execute("SELECT * FROM servers").fetchall()
     servers = {r["id"]: r["name"] for r in srows}
     cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime(TS_FMT)
     hist: dict[int, list] = {}
@@ -123,8 +123,10 @@ def get_status(conn: sqlite3.Connection = Depends(get_conn)):
                "state": st["groups"].get(g["name"], "empty")}
               for g in conn.execute("SELECT * FROM groups ORDER BY ord, id")]
     return {"groups": groups, "services": services,
-            "servers": [{"id": r["id"], "name": r["name"], "host": r["ip"], "reviewed": bool(r["reviewed"])}
-                        for r in srows]}
+            "servers": [{"id": r["id"], "name": r["name"], "host": r["ip"], "reviewed": bool(r["reviewed"]),
+                         "metrics_at": r["metrics_at"], **{k: r[k] for k in metrics.FIELDS}}
+                        for r in srows],
+            "thresholds": {"warn": metrics.WARN_PCT, "crit": metrics.CRIT_PCT}}
 
 
 # ---- servers --------------------------------------------------------------

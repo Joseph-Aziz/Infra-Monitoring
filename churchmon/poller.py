@@ -5,7 +5,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from datetime import datetime, timedelta, timezone
 
-from . import checks, db
+from . import checks, db, metrics
 
 MAX_WORKERS = 10
 CHECK_DEADLINE = 45  # seconds for a whole cycle; stragglers are recorded as timeout
@@ -25,6 +25,13 @@ def _safe_check(svc, server):
         return False, type(e).__name__
 
 
+def _safe_metrics(server):
+    try:
+        return checks.collect_metrics(server)
+    except Exception:  # metrics are best effort and never affect service checks
+        return None
+
+
 def run_once(conn, now: datetime | None = None) -> None:
     """Check every monitored service; only this (calling) thread writes."""
     now = now or datetime.now(timezone.utc)
@@ -33,6 +40,8 @@ def run_once(conn, now: datetime | None = None) -> None:
     pool = ThreadPoolExecutor(max_workers=MAX_WORKERS)
     try:
         futs = [(s, pool.submit(_safe_check, s, servers.get(s["server_id"]))) for s in svcs]
+        mfuts = [(sid, pool.submit(_safe_metrics, sv)) for sid, sv in servers.items()
+                 if sv["ip"] and sv["host_key"]]
         end = time.monotonic() + CHECK_DEADLINE
         done = []
         for s, f in futs:
@@ -41,11 +50,23 @@ def run_once(conn, now: datetime | None = None) -> None:
             except FutureTimeout:
                 ok, detail = False, "timeout"
             done.append((s["id"], ok, detail))
+        mdone = []
+        for sid, f in mfuts:
+            try:
+                m = f.result(timeout=max(0.0, end - time.monotonic()))
+            except Exception:
+                m = None
+            mdone.append((sid, m))
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
     ts = _ts(now)
     conn.executemany("INSERT INTO results(service_id, ts, ok, detail) VALUES (?, ?, ?, ?)",
                      [(sid, ts, int(ok), detail) for sid, ok, detail in done])
+    for sid, m in mdone:  # latest values only; a failed poll clears them rather than show stale data
+        m = m or {}
+        conn.execute("UPDATE servers SET cpu_pct = ?, mem_used = ?, mem_total = ?, disk_used = ?, "
+                     "disk_total = ?, ncpu = ?, metrics_at = ? WHERE id = ?",
+                     (*(m.get(k) for k in metrics.FIELDS), ts if m else None, sid))
     conn.execute("DELETE FROM results WHERE ts < ?", (_ts(now - RETENTION),))
     conn.commit()
 

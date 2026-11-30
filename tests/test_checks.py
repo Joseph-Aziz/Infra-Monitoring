@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from churchmon import checks, db, poller
+from churchmon import checks, db, metrics, poller
 
 
 class _H(BaseHTTPRequestHandler):
@@ -195,3 +195,52 @@ def test_http_body_capped_and_detail_capped(conn, monkeypatch):
     svc = _row(conn, _svc(conn, url="http://127.0.0.1:1/", contains="x"))
     monkeypatch.setattr(checks, "_run_check", lambda s, sv: (False, "e" * 500))
     assert len(checks.run_check(svc, None)[1]) == checks.DETAIL_MAX
+
+
+OUT = "cpu=12.5 mem_used=4000 mem_total=16000 disk_used=100 disk_total=400 ncpu=4"
+
+
+def test_metrics_parse():
+    m = metrics.parse(OUT)
+    assert m == {"cpu_pct": 12.5, "mem_used": 4000 * 1024, "mem_total": 16000 * 1024,
+                 "disk_used": 100 * 1024, "disk_total": 400 * 1024, "ncpu": 4}
+    m = metrics.parse("cpu=- mem_used=- mem_total=- disk_used=5 disk_total=10 ncpu=0")
+    assert m["cpu_pct"] is None and m["mem_total"] is None and m["ncpu"] is None and m["disk_total"] == 10 * 1024
+    assert metrics.parse("cpu=250 mem_used=9 mem_total=3 disk_used=1 disk_total=2 ncpu=2")["cpu_pct"] == 100.0
+    assert metrics.parse("cpu=250 mem_used=9 mem_total=3 disk_used=1 disk_total=2 ncpu=2")["mem_used"] is None
+    for junk in ("", "usage: status <name>", "x=1 y", None, "cpu=abc"):
+        r = metrics.parse(junk)
+        assert r is None or r["cpu_pct"] is None
+    assert [metrics.level(p) for p in (None, 10, 74.9, 75, 89.9, 90, 100)] ==         [None, "ok", "ok", "warn", "warn", "bad", "bad"]
+
+
+def test_collect_metrics_over_ssh(conn, monkeypatch):
+    srv = _server(conn)
+    seen = []
+    _fake_ssh(monkeypatch, out=OUT, seen=seen)
+    assert checks.collect_metrics(srv)["ncpu"] == 4 and seen[0][-1] == "metrics"
+    _fake_ssh(monkeypatch, err="usage: status <name>", rc=2)  # old wrapper
+    assert checks.collect_metrics(srv) is None
+    _fake_ssh(monkeypatch, rc=255)
+    assert checks.collect_metrics(srv) is None
+    assert checks.collect_metrics(None) is None
+    with pytest.raises(ValueError):
+        checks.ssh_ctl(srv, "metrics extra")
+
+
+def test_run_once_stores_and_clears_metrics(conn, monkeypatch):
+    srv = _server(conn)
+    sid = _svc(conn, kind="systemd", target="nginx", server_id=srv["id"])
+    monkeypatch.setattr(checks, "run_check", lambda svc, server: (True, "active"))
+    monkeypatch.setattr(checks, "collect_metrics", lambda server: metrics.parse(OUT))
+    poller.run_once(conn)
+    row = conn.execute("SELECT * FROM servers WHERE id=?", (srv["id"],)).fetchone()
+    assert row["cpu_pct"] == 12.5 and row["ncpu"] == 4 and row["metrics_at"]
+    # failing or raising metrics never break service checks and clear the stored values
+    def boom(server):
+        raise RuntimeError("x")
+    monkeypatch.setattr(checks, "collect_metrics", boom)
+    poller.run_once(conn)
+    row = conn.execute("SELECT * FROM servers WHERE id=?", (srv["id"],)).fetchone()
+    assert row["cpu_pct"] is None and row["metrics_at"] is None
+    assert conn.execute("SELECT COUNT(*) FROM results WHERE service_id=? AND ok=1", (sid,)).fetchone()[0] == 2
