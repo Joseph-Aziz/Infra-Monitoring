@@ -11,9 +11,10 @@ def conn(tmp_path):
 
 
 @pytest.fixture
-def client(conn):
+def client(conn, tmp_path):
     auth.reset_rate_limits()
     app = FastAPI()
+    app.state.db_path = str(tmp_path / "t.db")
     app.state.conn = conn
     app.include_router(auth.router)
 

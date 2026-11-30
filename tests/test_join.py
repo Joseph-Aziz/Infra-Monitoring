@@ -29,9 +29,10 @@ def seeded(tmp_path):
 
 
 @pytest.fixture
-def client(seeded):
+def client(seeded, tmp_path):
     auth.reset_rate_limits()
     app = FastAPI()
+    app.state.db_path = str(tmp_path / "t.db")
     app.state.conn = seeded
     app.include_router(join.router)
     app.include_router(auth.router)
@@ -321,3 +322,28 @@ def test_rewrite_units_one_allow(tmp_path):
 def test_rewrite_units_one_deny(tmp_path):
     assert _rewrite(tmp_path, "-db\n", UNITS) == (
         "nginx systemd nginx\ndb docker db\nother systemd other\n")
+
+
+def test_concurrent_reports_one_winner(seeded, tmp_path):
+    import threading
+    app = FastAPI()
+    app.state.db_path = str(tmp_path / "t.db")
+    app.include_router(join.router)
+    code = join.new_code(seeded, None, "join")
+    barrier = threading.Barrier(2)
+    results = []
+
+    def worker():
+        c = TestClient(app, base_url="https://testserver")
+        barrier.wait()
+        results.append(c.post(f"/join/{code}/report", json=REPORT).status_code)
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(results) == [200, 410]
+    assert seeded.execute("SELECT COUNT(*) FROM servers").fetchone()[0] == 1
+    assert seeded.execute("SELECT COUNT(*) FROM services").fetchone()[0] == 4
+    assert seeded.execute("SELECT used FROM join_codes").fetchone()[0] == 1

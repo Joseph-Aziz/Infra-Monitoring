@@ -14,6 +14,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from pydantic import BaseModel, Field
 
+from churchmon import db
+
 SESSION_COOKIE = "cm_session"
 CSRF_COOKIE = "cm_csrf"
 CSRF_HEADER = "X-CSRF"
@@ -98,8 +100,18 @@ def _serializer(conn) -> URLSafeTimedSerializer:
     return URLSafeTimedSerializer(session_secret(conn), salt="cm-session")
 
 
-def get_conn(request: Request) -> sqlite3.Connection:
-    return request.app.state.conn
+def get_conn(request: Request):
+    """One SQLite connection per request, closed afterwards. Falls back to the shared
+    app.state.conn only when app.state.db_path is not set (simple tests)."""
+    path = getattr(request.app.state, "db_path", None)
+    if path is None:
+        yield request.app.state.conn
+        return
+    conn = db.connect(path)
+    try:
+        yield conn
+    finally:
+        conn.close()
 
 
 def _start_session(conn, response: Response) -> None:

@@ -48,6 +48,12 @@ class ConfigUnavailable(JoinError):
     """Dashboard is missing key, certificate or template material (HTTP 503)."""
 
 
+def _begin(conn: sqlite3.Connection) -> None:
+    """Take the write lock up front so concurrent requests serialise instead of interleaving."""
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -278,6 +284,7 @@ def get_script(code: str, request: Request, conn: sqlite3.Connection = Depends(g
 def report(code: str, rep: ReportIn, conn: sqlite3.Connection = Depends(get_conn)):
     row = _valid_code(conn, code, "join")
     try:
+        _begin(conn)
         _consume(conn, code, commit=False)
         sid = _upsert_server(conn, row, rep)
         _upsert_services(conn, sid, rep)
@@ -311,6 +318,7 @@ def done(code: str, conn: sqlite3.Connection = Depends(get_conn)):
         if len(parts) >= 4 and parts[3] == "restart" and NAME_RE.fullmatch(parts[0]):
             allowed.add(parts[0])
     try:
+        _begin(conn)
         _consume(conn, code, commit=False)
         for r in conn.execute("SELECT id, name FROM services WHERE server_id = ? AND kind IN ('systemd','docker')",
                               (server["id"],)).fetchall():
@@ -346,6 +354,7 @@ def create_code(body: CodeIn, request: Request, conn: sqlite3.Connection = Depen
     base = _base_url(conn, request)
     # one transaction: a failure anywhere leaves no server row and no code behind
     try:
+        _begin(conn)
         if body.purpose == "join" and sid is None:
             sid = conn.execute("INSERT INTO servers(name, created_at) VALUES (?, ?)",
                                (name, _ts(_now()))).lastrowid
