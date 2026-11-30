@@ -9,7 +9,7 @@
 تحتاج إلى جهاز لينكس عليه Docker وإضافة Docker Compose.
 
 ```
-curl -fsSL https://raw.githubusercontent.com/joseph-aziz/infra-monitor/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Joseph-Aziz/Infra-Monitoring/master/install.sh | bash
 ```
 
 يكتب السكربت الملف `~/infra-monitor/docker-compose.yml` ويشغّل الحاوية ويطبع العنوان

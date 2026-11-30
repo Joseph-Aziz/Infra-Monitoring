@@ -9,7 +9,7 @@ restart the services you explicitly allow. English and Arabic (RTL).
 You need a Linux machine with Docker and the Docker Compose plugin.
 
 ```
-curl -fsSL https://raw.githubusercontent.com/joseph-aziz/infra-monitor/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Joseph-Aziz/Infra-Monitoring/master/install.sh | bash
 ```
 
 The script writes `~/infra-monitor/docker-compose.yml`, starts the container and prints
