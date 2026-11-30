@@ -209,7 +209,18 @@ const I18N = {
     availabilityPct: "التوفر خلال 24 ساعة",
     emptyServersNext: "أضف خادماً لبدء المراقبة.",
     emptyServicesNext: "اختر الخدمات التي تريد مراقبتها.",
-    checksCount: "{n} فحصاً"
+    checksCount: "{n} فحصاً",
+    dockerDetails: "تفاصيل الحاوية",
+    dockerImage: "الصورة",
+    dockerState: "الحالة",
+    dockerPorts: "المنافذ",
+    dockerStarted: "بدأت في",
+    dockerUptime: "مدة التشغيل",
+    dockerRestarts: "مرات إعادة التشغيل",
+    dockerNoInfo: "لا توجد تفاصيل للحاوية بعد. أعد ربط الخادم لتفعيلها.",
+    durD: "{n} ي",
+    durH: "{n} س",
+    durM: "{n} د"
   },
   en: {
     appName: "Infra Monitor",
@@ -420,6 +431,17 @@ const I18N = {
     availabilityPct: "Availability, 24 hours",
     emptyServersNext: "Add a server to start monitoring.",
     emptyServicesNext: "Choose which services to monitor.",
-    checksCount: "{n} checks"
+    checksCount: "{n} checks",
+    dockerDetails: "Container details",
+    dockerImage: "Image",
+    dockerState: "State",
+    dockerPorts: "Ports",
+    dockerStarted: "Started",
+    dockerUptime: "Uptime",
+    dockerRestarts: "Restarts",
+    dockerNoInfo: "No container details yet. Re-join the host to enable them.",
+    durD: "{n}d",
+    durH: "{n}h",
+    durM: "{n}m"
   }
 };

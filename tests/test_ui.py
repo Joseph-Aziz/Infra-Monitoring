@@ -204,3 +204,17 @@ def test_ux_polish_rules():
         assert glyph not in js
     assert "function skeleton(" in js and "function emptyState(" in js and "function tickAgo(" in js
     assert "data-pre" in js and "setInterval(tickAgo" in js
+
+
+def test_docker_details_ui():
+    js = (UI / "app.js").read_text(encoding="utf-8")
+    assert "function portsLine(" in js and "s.docker.ports" in js
+    row = js.split("function catRow")[1].split("function categoriesSection")[0]
+    assert "portsLine(s)" in row
+    drawer = js.split("function dockerSection")[1].split("function catRow")[0]
+    for k in ("dockerImage", "dockerState", "dockerPorts", "dockerStarted", "dockerUptime", "dockerRestarts",
+              "dockerNoInfo"):
+        assert k in drawer, k
+    assert 's.kind === "docker" ? dockerSection(s)' in js
+    assert {"dockerDetails", "dockerImage", "dockerState", "dockerPorts", "dockerStarted", "dockerUptime",
+            "dockerRestarts", "dockerNoInfo", "durD", "durH", "durM"} <= _dict_keys("en")

@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from inframon import classify, join, metrics, poller
+from inframon import classify, dockerinfo, join, metrics, poller
 from inframon.auth import get_conn, require_admin_csrf
 from inframon.checks import NAME_RE, ssh_ctl
 
@@ -117,6 +117,7 @@ def get_status(conn: sqlite3.Connection = Depends(get_conn)):
             "restart_allowed": bool(s["restart_allowed"]),
             "ok": res["ok"], "detail": res["detail"], "since": res["since"], "ts": res["ts"],
             "history": hist.get(s["id"], []),
+            "docker": dockerinfo.load(s["docker_info"]) if s["kind"] == "docker" else None,
         })
     stype: dict[int, str] = {}
     for s in services:  # server type: database host > docker host > linux

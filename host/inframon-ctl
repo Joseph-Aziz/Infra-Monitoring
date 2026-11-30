@@ -2,9 +2,11 @@
 # Forced command for the "inframon" user on each monitored host.
 # Install as /usr/local/bin/inframon-ctl (root:root, mode 755).
 # The dashboard's SSH key runs only this script, never a shell.
-# SSH_ORIGINAL_COMMAND must be exactly: status <name> | restart <name> | list | metrics
+# SSH_ORIGINAL_COMMAND must be exactly: status <name> | restart <name> | inspect <name> | list | metrics
 # Kinds: systemd, docker. The units file is the only authority on what may be
 # checked or restarted; restart needs a trailing "restart" flag on the line.
+# inspect <name> (docker units only) prints one read-only line of whitelisted container fields
+# (image, state, health, start time, restart count, port bindings; never Env, Mounts or Labels).
 # metrics prints one read-only line (CPU %, RAM/disk in kB, CPU count); no sudo, no config.
 # Exit codes: 0 ok, 1 tool failed, 2 usage, 3 unknown service, 4 bad config,
 # 5 not allowed. Tool exit codes are never passed through: status always exits 0
@@ -14,7 +16,7 @@ set -euo pipefail
 CONF="${INFRAMON_UNITS:-/etc/inframon/units}"   # <name> <systemd|docker> <target> [restart]
 
 usage() {
-  echo "usage: status <name> | restart <name> | list | metrics" >&2
+  echo "usage: status <name> | restart <name> | inspect <name> | list | metrics" >&2
   exit 2
 }
 
@@ -59,7 +61,7 @@ if [[ "$action" == "metrics" ]]; then
   exit 0
 fi
 
-[[ "$action" =~ ^(status|restart)$ ]] || usage
+[[ "$action" =~ ^(status|restart|inspect)$ ]] || usage
 [[ -n "$name" && -z "$extra" && "$name" =~ ^[A-Za-z0-9_.-]+$ ]] || usage
 
 [[ -r "$CONF" ]] || { echo "bad config" >&2; exit 4; }
@@ -94,6 +96,8 @@ case "$action:$kind" in
   status:docker)
     out=$(sudo -n docker inspect -f '{{.State.Running}}' -- "$target" 2>/dev/null || true)
     [[ "$out" == "true" ]] && echo true || echo false ;;
+  inspect:docker)
+    sudo -n docker inspect -f 'image={{.Config.Image}} state={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}-{{end}} started={{.State.StartedAt}} restarts={{.RestartCount}} ports={{range $p, $c := .NetworkSettings.Ports}}{{$p}}>{{range $c}}{{.HostIp}}:{{.HostPort}},{{end}};{{end}}' -- "$target" 2>/dev/null || exit 1 ;;
   restart:systemd)
     if sudo -n systemctl restart -- "$target" >/dev/null 2>&1; then echo restarted; else echo failed; exit 1; fi ;;
   restart:docker)

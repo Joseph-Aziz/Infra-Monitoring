@@ -1,6 +1,6 @@
 """Read-only service checks. Each check returns (ok: bool, detail: str).
 
-SSH kinds only ever send `status <name>`, `restart <name>`, `list` or `metrics` to the
+SSH kinds only ever send `status <name>`, `restart <name>`, `inspect <name>`, `list` or `metrics` to the
 host's forced-command wrapper (inframon-ctl).
 """
 import os
@@ -12,7 +12,7 @@ import tempfile
 
 import httpx
 
-from . import metrics
+from . import dockerinfo, metrics
 
 DATA_DIR = os.environ.get("INFRAMON_DATA", "/data")  # module setting; tests override
 SSH_USER = "inframon"
@@ -77,7 +77,7 @@ def ssh_ctl(server, command: str, timeout: int = SSH_TIMEOUT) -> tuple[str, str,
     if BAD_CHARS.search(server["ip"]) or any(c in key for c in (chr(10), chr(13))):
         raise ValueError("invalid server address")
     action, _, name = command.partition(" ")
-    if action not in ("status", "restart", "list", "metrics") \
+    if action not in ("status", "restart", "inspect", "list", "metrics") \
             or (action in ("list", "metrics")) != (name == "") \
             or (name and not NAME_RE.fullmatch(name)):
         raise ValueError("invalid ssh command")
@@ -114,6 +114,19 @@ def collect_metrics(server) -> dict | None:
     except Exception:
         return None
     return metrics.parse(out) if rc == 0 else None
+
+
+def collect_docker(svc, server) -> dict | None:
+    """Container details via the wrapper's read-only `inspect` command, or None on any failure
+    (unreachable, old wrapper, not a container, garbage output). Never affects the check result."""
+    name = svc["target"] or ""
+    if svc["kind"] != "docker" or not NAME_RE.fullmatch(name):
+        return None
+    try:
+        out, _err, rc = ssh_ctl(server, f"inspect {name}")
+    except Exception:
+        return None
+    return dockerinfo.parse(out) if rc == 0 else None
 
 
 def check_ssh(svc, server) -> tuple[bool, str]:

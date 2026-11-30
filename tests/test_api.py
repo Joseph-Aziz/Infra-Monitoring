@@ -412,3 +412,17 @@ def test_server_type_classification(admin, conn, server):
                  (plain, "pg", "Database", "docker"))  # unmonitored services do not count
     conn.commit()
     assert types() == {server: "database", plain: "linux", dock: "docker"}
+
+
+def test_status_exposes_docker_details(admin, conn, server):
+    import json
+    info = {"image": "nginx:1.27", "state": "running", "health": None, "started": "2026-01-01T00:00:00Z",
+            "restarts": 1, "ports": [{"container": "8080/tcp", "host": "0.0.0.0:18080"}]}
+    d = conn.execute("INSERT INTO services(server_id,name,grp,kind,target,docker_info) VALUES (?,?,?,?,?,?)",
+                     (server, "box", "Containers", "docker", "box", json.dumps(info))).lastrowid
+    bare = conn.execute("INSERT INTO services(server_id,name,grp,kind,target) VALUES (?,?,?,?,?)",
+                        (server, "old", "Containers", "docker", "old")).lastrowid
+    conn.commit()
+    by = {s["id"]: s for s in admin.get("/api/status").json()["services"]}
+    assert by[d]["docker"] == info and by[bare]["docker"] is None
+    assert by[svc_id(conn, "nginx")]["docker"] is None

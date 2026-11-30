@@ -636,9 +636,43 @@ function restartButton(s, refresh) {
       { 403: "errRestart403", 404: "errRestart404", 502: "errRestart502" })) });
 }
 
+// "18080→8080" for each published container port (empty when unknown or nothing is published).
+function portsLine(s) {
+  const seen = new Set();
+  for (const p of (s.docker && s.docker.ports) || []) {
+    if (!p.host) continue;
+    seen.add(p.host.slice(p.host.lastIndexOf(":") + 1) + "\u2192" + p.container.split("/")[0]);
+  }
+  return [...seen].join(", ");
+}
+
+function fmtUptime(started) {
+  const sec = Math.max(0, Math.round((Date.now() - new Date(started).getTime()) / 1000));
+  const d = Math.floor(sec / 86400), hr = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
+  const parts = [];
+  if (d) parts.push(t("durD").replace("{n}", d));
+  if (d || hr) parts.push(t("durH").replace("{n}", hr));
+  parts.push(t("durM").replace("{n}", m));
+  return parts.join(" ");
+}
+
+function dockerSection(s) {
+  const dk = s.docker;
+  if (!dk) return dsec("dockerDetails", h("p", { class: "muted", text: t("dockerNoInfo") }));
+  const running = dk.state === "running";
+  const ports = (dk.ports || []).map((p) => p.container + " \u2192 " + (p.host || "\u2014"));
+  return dsec("dockerDetails", facts([
+    ["dockerImage", dk.image || "\u2014"],
+    ["dockerState", [dk.state, dk.health].filter(Boolean).join(" \u00b7 ") || "\u2014"],
+    ["dockerPorts", ports.length ? h("span", { dir: "ltr", text: ports.join(", ") }) : "\u2014"],
+    ["dockerStarted", dk.started ? fmtTime(dk.started) : "\u2014"],
+    ["dockerUptime", running && dk.started ? fmtUptime(dk.started) : "\u2014"],
+    ["dockerRestarts", dk.restarts === null || dk.restarts === undefined ? "\u2014" : String(dk.restarts)]]));
+}
+
 function catRow(s, refresh) {
   const stt = serviceState(s);
-  const meta = [s.server, s.port ? ":" + s.port : s.kind].filter(Boolean).join(" · ");
+  const meta = [s.server, s.port ? ":" + s.port : s.kind, portsLine(s)].filter(Boolean).join(" · ");
   const btns = h("div", { class: "rowbtns" });
   if (s.detail === "identity_changed" && s.server_id) {
     btns.append(h("button", { class: "btn small", text: t("rejoin"), onclick: () => doRejoin(s.server_id) }));
@@ -1234,6 +1268,7 @@ function serviceDrawer(st) {
         stt === "bad" && g && g.fix_text ? h("p", { class: "fix" }, h("b", { text: t("fixLabel") + " " }), g.fix_text) : null),
       dsec("services", facts([["colServer", serverNode], ["kind", s.kind || "—"], ["port", s.port ? String(s.port) : "—"],
         ["colGroup", groupLabel(s, st.groups)], ["lastCheck", agoEl(s.ts, "")]])),
+      s.kind === "docker" ? dockerSection(s) : null,
       dsec("history24", s.monitored ? historyBlock(s.history || []) : h("p", { class: "muted", text: t("notMonitored") })),
       acts.children.length ? dsec("drawerActions", acts) : null,
     ],

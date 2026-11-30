@@ -1,4 +1,5 @@
 """Poller: runs checks concurrently, stores results, computes status."""
+import json
 import logging
 import threading
 import time
@@ -32,6 +33,13 @@ def _safe_metrics(server):
         return None
 
 
+def _safe_docker(svc, server):
+    try:
+        return checks.collect_docker(svc, server)
+    except Exception:  # container details are best effort
+        return None
+
+
 def run_once(conn, now: datetime | None = None) -> None:
     """Check every monitored service; only this (calling) thread writes."""
     now = now or datetime.now(timezone.utc)
@@ -42,6 +50,9 @@ def run_once(conn, now: datetime | None = None) -> None:
         futs = [(s, pool.submit(_safe_check, s, servers.get(s["server_id"]))) for s in svcs]
         mfuts = [(sid, pool.submit(_safe_metrics, sv)) for sid, sv in servers.items()
                  if sv["ip"] and sv["host_key"]]
+        dfuts = [(s["id"], pool.submit(_safe_docker, s, servers.get(s["server_id"]))) for s in svcs
+                 if s["kind"] == "docker" and servers.get(s["server_id"])
+                 and servers[s["server_id"]]["ip"] and servers[s["server_id"]]["host_key"]]
         end = time.monotonic() + CHECK_DEADLINE
         done = []
         for s, f in futs:
@@ -57,6 +68,13 @@ def run_once(conn, now: datetime | None = None) -> None:
             except Exception:
                 m = None
             mdone.append((sid, m))
+        ddone = []
+        for sid, f in dfuts:
+            try:
+                info = f.result(timeout=max(0.0, end - time.monotonic()))
+            except Exception:
+                info = None
+            ddone.append((sid, info))
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
     ts = _ts(now)
@@ -67,6 +85,8 @@ def run_once(conn, now: datetime | None = None) -> None:
         conn.execute("UPDATE servers SET cpu_pct = ?, mem_used = ?, mem_total = ?, disk_used = ?, "
                      "disk_total = ?, ncpu = ?, metrics_at = ? WHERE id = ?",
                      (*(m.get(k) for k in metrics.FIELDS), ts if m else None, sid))
+    for sid, info in ddone:  # latest only; a failed read clears it rather than show stale data
+        conn.execute("UPDATE services SET docker_info = ? WHERE id = ?", (json.dumps(info) if info else None, sid))
     conn.execute("DELETE FROM results WHERE ts < ?", (_ts(now - RETENTION),))
     conn.commit()
 

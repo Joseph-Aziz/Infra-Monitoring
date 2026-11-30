@@ -28,7 +28,7 @@ STUBS = {
                  'if [ "$1" = "is-active" ]; then echo "${STUB_STATE:-active}"; exit "${STUB_IS_ACTIVE_RC:-0}"; fi\n'
                  'exit "${STUB_RESTART_RC:-0}"\n',
     "docker": 'echo "docker $*" >> "$STUB_LOG"\n'
-              'if [ "$1" = "inspect" ]; then [ -n "${STUB_INSPECT_FAIL:-}" ] && exit 1; echo true; exit 0; fi\n'
+              'if [ "$1" = "inspect" ]; then [ -n "${STUB_INSPECT_FAIL:-}" ] && exit 1; echo "${STUB_INSPECT_OUT:-true}"; exit 0; fi\n'
               'exit "${STUB_RESTART_RC:-0}"\n',
     "sudo": 'echo "sudo $*" >> "$STUB_LOG"\n'
             '[ "$1" = "-n" ] && shift\nexec "$@"\n',
@@ -150,3 +150,31 @@ def test_numeric_name_is_string_compared(env):
 def test_rejects_newline(env):
     assert run(env, "status web\nstatus ro")[0] == 2
     assert run(env, "list\nx")[0] == 2
+
+
+INSPECT_LINE = ("image=nginx:1.27 state=running health=healthy started=2026-01-01T00:00:00.5Z restarts=2 "
+                "ports=8080/tcp>0.0.0.0:18080,:::18080,;9000/tcp>;")
+
+
+def test_inspect_docker_whitelisted_format(env):
+    e = dict(env[0])
+    e["STUB_INSPECT_OUT"] = INSPECT_LINE
+    code, out, _ = run((e, env[1]), "inspect box")
+    assert code == 0 and out == INSPECT_LINE
+    (call,) = [c for c in calls(env) if c.startswith("sudo -n docker inspect")]
+    assert call.endswith("-- my-box")
+    for field in ("Config.Image", "State.Status", "State.Health.Status", "State.StartedAt", "RestartCount",
+                  "NetworkSettings.Ports"):
+        assert field in call, field
+    for secret in ("Env", "Mounts", "Labels", "Cmd", "Entrypoint"):
+        assert "." + secret not in call
+
+
+def test_inspect_refusals_and_failure(env):
+    assert run(env, "inspect web")[0] == 4         # not a docker unit
+    assert run(env, "inspect nope")[0] == 3        # not in the units file
+    assert run(env, "inspect")[0] == 2 and run(env, "inspect a b")[0] == 2
+    e = dict(env[0])
+    e["STUB_INSPECT_FAIL"] = "1"
+    assert run((e, env[1]), "inspect box")[0] == 1
+    assert run(env, "inspect dro")[0] == 0         # read-only: no restart flag needed

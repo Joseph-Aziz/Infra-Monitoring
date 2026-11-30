@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS services (
     url TEXT,
     contains TEXT,
     monitored INTEGER NOT NULL DEFAULT 1,
-    restart_allowed INTEGER NOT NULL DEFAULT 0
+    restart_allowed INTEGER NOT NULL DEFAULT 0,
+    docker_info TEXT
 );
 CREATE TABLE IF NOT EXISTS join_codes (
     code TEXT PRIMARY KEY,
@@ -130,6 +131,11 @@ def _migrate(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE servers ADD COLUMN {col} {typ}")  # latest values only
 
 
+def _migrate_services(conn: sqlite3.Connection) -> None:
+    if "docker_info" not in {r[1] for r in conn.execute("PRAGMA table_info(services)")}:
+        conn.execute("ALTER TABLE services ADD COLUMN docker_info TEXT")  # latest container details (JSON)
+
+
 def connect(path: str, init: bool = True) -> sqlite3.Connection:
     """Open the database. init=True also sets WAL, creates the schema and migrates; do that
     once at startup. Per-request connections pass init=False (cheap, no DDL)."""
@@ -141,6 +147,7 @@ def connect(path: str, init: bool = True) -> sqlite3.Connection:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(SCHEMA)
         _migrate(conn)
+        _migrate_services(conn)
         conn.commit()
     return conn
 
