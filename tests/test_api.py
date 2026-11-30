@@ -67,7 +67,8 @@ def test_get_conn_requires_db_path():
     app = FastAPI()
     app.include_router(auth.router)
     c = TestClient(app, base_url="https://testserver", raise_server_exceptions=True)
-    c.headers["X-CSRF"] = c.get("/api/csrf").json()["csrf"]
+    c.cookies.set("cm_csrf", "t")
+    c.headers["X-CSRF"] = "t"
     with pytest.raises(RuntimeError, match="db_path"):
         c.post("/api/login", json={"password": "x"})
 
@@ -241,6 +242,31 @@ def test_audit_limit(admin, conn):
     assert admin.get("/api/audit?limit=0").status_code == 422
 
 
+def test_status_history_and_servers(admin, conn, server):
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    ts = lambda d: (now - d).strftime("%Y-%m-%dT%H:%M:%SZ")
+    sid = svc_id(conn, "nginx")
+    for d, ok in ((timedelta(hours=30), 1), (timedelta(hours=2), 0), (timedelta(minutes=1), 1)):
+        conn.execute("INSERT INTO results VALUES (?, ?, ?, 'x')", (sid, ts(d), ok))
+    empty = conn.execute("INSERT INTO servers(name) VALUES ('fresh')").lastrowid
+    conn.commit()
+    r = admin.get("/api/status").json()
+    hist = {s["name"]: s for s in r["services"]}["nginx"]["history"]
+    assert [h["ok"] for h in hist] == [False, True] and set(hist[0]) == {"ts", "ok"}
+    assert {s["name"]: s for s in r["services"]}["db"]["history"] == []
+    assert {"id": empty, "name": "fresh"} in r["servers"] and len(r["servers"]) == 2
+
+
+def test_csrf_reports_setup_needed(client):
+    d = client.get("/api/csrf").json()
+    assert d["setup_needed"] is True
+    client.headers["X-CSRF"] = d["csrf"]
+    assert client.post("/api/setup", json={"church_name": "X", "password": "correct horse"}).status_code == 200
+    plain = TestClient(client.app, base_url="http://testserver")
+    assert plain.get("/api/csrf").json()["setup_needed"] is False
+
+
 def test_http_listener_scope(app, admin):
     cookie = "; ".join(f"{k}={v}" for k, v in admin.cookies.items())
     plain = TestClient(app, base_url="http://testserver", headers={"Cookie": cookie, "X-CSRF": admin.headers["X-CSRF"]})
@@ -250,7 +276,7 @@ def test_http_listener_scope(app, admin):
     assert plain.get("/api/status").status_code == 200
     assert plain.post("/api/login", json={"password": "x"}).status_code == 404
     assert plain.post("/api/setup", json={}).status_code == 404
-    assert plain.get("/api/csrf").status_code == 404
+    assert plain.get("/api/csrf").status_code == 200  # the page needs setup_needed before login
     assert plain.get("/api/audit").status_code == 404
     assert plain.get("/api/groups").status_code == 404
     assert plain.post("/api/restart/1").status_code == 404

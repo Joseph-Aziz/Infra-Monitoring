@@ -157,7 +157,7 @@
 **Screens:** setup wizard, login, overview (group cards, service rows with "down since" and 24 h strip, restart with confirm), Add server (name → command with Copy button → waits polling for report → checklist of discovered services), Add check form, server page (rejoin, allow restart, remove), Groups editor, Audit.
 - All buttons `type="button"`; `dir="rtl"` when `ar`; identity_changed shown as "Server identity changed — re-join".
 
-- [ ] Step 1: Test `test_ui_served_and_no_church_strings` (GET `/` 200; page text contains none of: `uaecoptics`, `shababdb`, `192.168.`, `stantony`, `WhatsApp`), `test_i18n_keys_match` (same key set in ar and en).
+- [ ] Step 1: Test `test_ui_served_and_no_church_strings` (GET `/` 200; page text contains none of the banned church strings, which the test builds at runtime), `test_i18n_keys_match` (same key set in ar and en).
 - [ ] Step 2: Run, expect FAIL.
 - [ ] Step 3: Implement.
 - [ ] Step 4: Run tests PASS, then manual run via `docker compose up` and click through every screen in the browser in both languages.

@@ -4,7 +4,7 @@ Every route needs an admin session; every non-GET route also needs the CSRF head
 (auth.require_admin_csrf). Public routes (setup, login, join, health) live elsewhere."""
 import base64
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -101,6 +101,10 @@ def _uninstall_command() -> str:
 def get_status(conn: sqlite3.Connection = Depends(get_conn)):
     st = poller.status(conn)
     servers = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM servers")}
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime(TS_FMT)
+    hist: dict[int, list] = {}
+    for r in conn.execute("SELECT service_id, ts, ok FROM results WHERE ts >= ? ORDER BY ts, rowid", (cutoff,)):
+        hist.setdefault(r["service_id"], []).append({"ts": r["ts"], "ok": bool(r["ok"])})
     services = []
     for s in conn.execute("SELECT * FROM services ORDER BY id"):
         # unmonitored services have no entry in poller.status: report them as pending too
@@ -110,12 +114,14 @@ def get_status(conn: sqlite3.Connection = Depends(get_conn)):
             "name": s["name"], "grp": s["grp"], "kind": s["kind"],
             "monitored": bool(s["monitored"]), "restart_allowed": bool(s["restart_allowed"]),
             "ok": res["ok"], "detail": res["detail"], "since": res["since"], "ts": res["ts"],
+            "history": hist.get(s["id"], []),
         })
     groups = [{"id": g["id"], "name": g["name"], "ok_text": g["ok_text"], "warn_text": g["warn_text"],
                "bad_text": g["bad_text"], "fix_text": g["fix_text"],
                "state": st["groups"].get(g["name"], "empty")}
               for g in conn.execute("SELECT * FROM groups ORDER BY ord, id")]
-    return {"groups": groups, "services": services}
+    return {"groups": groups, "services": services,
+            "servers": [{"id": i, "name": n} for i, n in servers.items()]}
 
 
 # ---- servers --------------------------------------------------------------

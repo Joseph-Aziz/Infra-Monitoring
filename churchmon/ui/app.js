@@ -20,6 +20,7 @@ function h(tag, attrs, ...kids) {
     if (v === null || v === undefined || v === false) continue;
     if (k === "class") el.className = v;
     else if (k === "text") el.textContent = v;
+    else if (k === "i18n") { el.dataset.i18n = v; el.textContent = t(v); }
     else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
     else el.setAttribute(k, v === true ? "" : v);
   }
@@ -38,11 +39,28 @@ function applyLang() {
   $("langBtn").textContent = t("langSwitch");
 }
 
-function setLang(l) {
+function storeLang(l) {
   lang = l;
   try { localStorage.setItem("cm_lang", l); } catch (e) { /* ignore */ }
   applyLang();
-  if (authed) render(); else boot();
+}
+
+function formValues() {
+  return [...$("main").querySelectorAll("input,select")].map((el) => (el.type === "checkbox" ? el.checked : el.value));
+}
+
+function restoreValues(vals) {
+  const els = [...$("main").querySelectorAll("input,select")];
+  if (els.length !== vals.length) return;
+  els.forEach((el, i) => { if (el.type === "checkbox") el.checked = vals[i]; else el.value = vals[i]; });
+}
+
+function setLang(l) {
+  storeLang(l);
+  if (authed && view === "addserver") { renderNav(true); return; } // labels update in place; keep the join command and poll
+  const vals = formValues();
+  if (authed) render(); else renderAuth();
+  restoreValues(vals);
 }
 
 // ---- API ----------------------------------------------------------------
@@ -53,7 +71,9 @@ class ApiError extends Error {
 
 async function getCsrf() {
   const r = await fetch("/api/csrf", { credentials: "same-origin" });
-  csrf = (await r.json()).csrf;
+  const d = await r.json();
+  csrf = d.csrf;
+  setupNeeded = !!d.setup_needed;
 }
 
 async function api(method, path, body) {
@@ -153,13 +173,13 @@ async function copyText(text) {
 
 function cmdBox(label, command) {
   return h("div", { class: "box" },
-    h("p", { text: label }),
+    h("p", label.nodeType ? {} : { text: label }, label.nodeType ? label : null),
     h("div", { class: "cmd" },
       h("code", { text: command }),
-      h("button", { class: "btn", text: t("copy"), onclick: () => copyText(command) })));
+      h("button", { class: "btn", i18n: "copy", onclick: () => copyText(command) })));
 }
 
-function field(labelKey, input) { return h("label", {}, t(labelKey), input); }
+function field(labelKey, input) { return h("label", {}, h("span", { i18n: labelKey }), input); }
 
 function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
 
@@ -187,6 +207,7 @@ function go(v, payload) {
 }
 
 function render() {
+  stopTimer();
   const main = $("main");
   if (!authed) { renderNav(false); return; }
   renderNav(true);
@@ -199,10 +220,12 @@ function render() {
 // ---- boot / setup / login ---------------------------------------------------
 
 let authed = false;
+let setupNeeded = false;
 
 async function boot() {
   applyLang();
   const main = $("main");
+  setupNeeded = false;
   await getCsrf().catch(() => {});
   try {
     await api("GET", "/api/status");
@@ -216,12 +239,12 @@ async function boot() {
   }
   authed = false;
   renderNav(false);
-  // Probe: with no admin, an empty setup request is a 422; once set up it is a 409.
-  let needSetup = false;
-  try { await api("POST", "/api/setup", { church_name: "", password: "" }); } catch (e) {
-    needSetup = e instanceof ApiError && e.status === 422;
-  }
-  return needSetup ? pageSetup(main) : pageLogin(main);
+  return renderAuth();
+}
+
+function renderAuth() {
+  const main = $("main");
+  return setupNeeded ? pageSetup(main) : pageLogin(main);
 }
 
 function httpNotice() {
@@ -244,7 +267,7 @@ function pageSetup(main) {
       err.textContent = "";
       try {
         await api("POST", "/api/setup", { church_name: name.value, password: pw.value, lang: sel.value });
-        setLang(sel.value);
+        storeLang(sel.value);
         await boot();
       } catch (e) {
         if (!(e instanceof ApiError)) throw e;
@@ -288,6 +311,19 @@ function statusLine(s) {
   return h("span", { class: "bad", text: t("downSince") + " " + fmtTime(s.since) + (s.detail ? " (" + s.detail + ")" : "") });
 }
 
+const BUCKETS = 48, DAY_MS = 24 * 3600 * 1000;
+
+function historyStrip(hist) {
+  const now = Date.now(), cells = new Array(BUCKETS).fill("none");
+  for (const r of hist) {
+    const i = Math.floor((new Date(r.ts).getTime() - (now - DAY_MS)) / (DAY_MS / BUCKETS));
+    if (i < 0 || i >= BUCKETS) continue;
+    if (!r.ok) cells[i] = "bad"; else if (cells[i] === "none") cells[i] = "ok";
+  }
+  return h("div", { class: "strip", role: "img", "aria-label": t("history24"), title: t("history24") },
+    cells.map((c) => h("i", { class: c })));
+}
+
 function serviceRow(s, groups, refresh) {
   const st = serviceState(s);
   const btns = h("div", { class: "rowbtns" });
@@ -318,7 +354,8 @@ function serviceRow(s, groups, refresh) {
   return h("div", { class: "srow" },
     h("span", { class: "dot " + st }),
     h("div", { class: "n" }, h("b", { text: s.name }),
-      h("small", {}, s.server ? s.server + " - " : "", statusLine(s)), btns));
+      h("small", {}, s.server ? s.server + " - " : "", statusLine(s)),
+      s.monitored ? historyStrip(s.history || []) : null, btns));
 }
 
 async function pageOverview(main) {
@@ -334,7 +371,8 @@ async function pageOverview(main) {
     holder.replaceChildren(overviewBody(st, refresh));
   };
   await refresh();
-  timer = setInterval(refresh, 15000);
+  stopTimer();
+  if (view === "overview") timer = setInterval(refresh, 15000);
 }
 
 function overviewBody(st, refresh) {
@@ -372,19 +410,13 @@ function overviewBody(st, refresh) {
 async function pageServers(main) {
   const st = await guard(() => api("GET", "/api/status"));
   if (!st) return;
-  const byServer = new Map();
-  for (const s of st.services) {
-    if (s.server_id) {
-      if (!byServer.has(s.server_id)) byServer.set(s.server_id, { id: s.server_id, name: s.server, list: [] });
-      byServer.get(s.server_id).list.push(s);
-    }
-  }
-  if (!byServer.size) { main.append(h("p", { class: "muted", text: t("noServers") })); return; }
-  for (const sv of byServer.values()) {
+  if (!st.servers.length) { main.append(h("p", { class: "muted", text: t("noServers") })); return; }
+  for (const sv of st.servers) {
+    const n = st.services.filter((s) => s.server_id === sv.id).length;
     main.append(h("div", { class: "box" },
       h("div", { class: "gtop" }, h("h3", { text: sv.name }),
         h("button", { class: "btn secondary small", text: t("serverTitle"), onclick: () => go("server", sv.id) })),
-      h("p", { class: "muted", text: sv.list.length + " " + t("services") })));
+      h("p", { class: "muted", text: n + " " + t("services") })));
   }
 }
 
@@ -399,10 +431,11 @@ async function pageServer(main) {
   const id = current;
   const st = await guard(() => api("GET", "/api/status"));
   if (!st) return;
+  const sv = st.servers.find((x) => x.id === id);
+  if (!sv) { go("servers"); return; }
   const list = st.services.filter((s) => s.server_id === id);
-  if (!list.length) { go("servers"); return; }
   const refresh = () => render();
-  const box = h("div", { class: "box" }, h("h2", { text: t("serverTitle") + ": " + list[0].server }));
+  const box = h("div", { class: "box" }, h("h2", { text: t("serverTitle") + ": " + sv.name }));
   for (const s of list) box.append(serviceRow(s, st.groups, refresh));
   main.append(box);
 
@@ -435,9 +468,11 @@ async function pageServer(main) {
         const r = await guard(() => api("DELETE", "/api/servers/" + id));
         if (!r) return;
         toast(t("removed"));
-        view = "servers";
-        render();
-        $("main").prepend(cmdBox(t("uninstallCommand"), r.uninstall_command));
+        go("servers");
+        dialog((close) => [h("h3", { i18n: "removed" }),
+          h("p", { class: "bad", i18n: "copyNow" }),
+          cmdBox(t("uninstallCommand"), r.uninstall_command),
+          h("menu", {}, h("button", { class: "btn secondary", i18n: "close", onclick: close }))]);
       }, true) })), output);
 }
 
@@ -447,8 +482,8 @@ function pageAddServer(main) {
   const name = h("input", { type: "text", maxlength: "100" });
   const out = h("div");
   const err = h("p", { class: "err" });
-  main.append(h("div", { class: "box" }, h("h2", { text: t("addServerTitle") }), field("serverName", name), err,
-    h("button", { class: "btn", text: t("makeCommand"), onclick: async (ev) => {
+  main.append(h("div", { class: "box" }, h("h2", { i18n: "addServerTitle" }), field("serverName", name), err,
+    h("button", { class: "btn", i18n: "makeCommand", onclick: async (ev) => {
       err.textContent = "";
       if (!name.value.trim()) return;
       const btn = ev.currentTarget;
@@ -457,7 +492,7 @@ function pageAddServer(main) {
         const r = await api("POST", "/api/join-codes", { name: name.value.trim(), purpose: "join" });
         btn.classList.add("hidden");
         name.disabled = true;
-        out.replaceChildren(cmdBox(t("runCommand"), r.command), waitForReport(r.server_id));
+        out.replaceChildren(cmdBox(h("span", { i18n: "runCommand" }), r.command), waitForReport(r.server_id));
       } catch (e) {
         btn.disabled = false;
         if (!(e instanceof ApiError)) throw e;
@@ -466,16 +501,24 @@ function pageAddServer(main) {
     } })), out);
 }
 
+const JOIN_WAIT_MS = 15 * 60 * 1000; // the join code lives 15 minutes
+
 function waitForReport(serverId) {
-  const box = h("div", { class: "box" }, h("p", { class: "muted", text: t("waitingReport") }));
+  const box = h("div", { class: "box" }, h("p", { class: "muted", i18n: "waitingReport" }));
+  const started = Date.now();
   const poll = async () => {
     if (view !== "addserver" || !box.isConnected) { stopTimer(); return; }
+    if (Date.now() - started > JOIN_WAIT_MS) {
+      stopTimer();
+      box.replaceChildren(h("p", { class: "err", i18n: "joinExpired" }));
+      return;
+    }
     let st;
     try { st = await api("GET", "/api/status"); } catch (e) { return; }
     const found = st.services.filter((s) => s.server_id === serverId);
     if (!found.length) return;
     stopTimer();
-    box.replaceChildren(h("p", { text: t("discovered") }));
+    box.replaceChildren(h("p", { i18n: "discovered" }));
     for (const s of found) {
       const cb = h("input", { type: "checkbox" });
       cb.checked = s.monitored;
@@ -484,7 +527,7 @@ function waitForReport(serverId) {
       }));
       box.append(h("label", {}, h("span", {}, cb, " " + s.name + " (" + s.kind + ")")));
     }
-    box.append(h("button", { class: "btn", text: t("finish"), onclick: () => go("overview") }));
+    box.append(h("button", { class: "btn", i18n: "finish", onclick: () => go("overview") }));
   };
   stopTimer();
   timer = setInterval(poll, 3000);

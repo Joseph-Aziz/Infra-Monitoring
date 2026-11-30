@@ -14,7 +14,7 @@ from churchmon import api, auth, bootstrap, checks, db, join, poller
 POLL_INTERVAL = 60
 
 
-HTTP_PATHS = {"/", "/health", "/api/health", "/api/status"}
+HTTP_PATHS = {"/", "/health", "/api/health", "/api/status", "/api/csrf"}
 HTTP_PREFIXES = ("/static/",)
 UI_DIR = Path(__file__).parent / "ui"
 

@@ -188,9 +188,10 @@ class LoginBody(BaseModel):
 
 
 @router.get("/csrf")
-def csrf(response: Response):
-    """Issues the cm_csrf cookie; the page copies it into the X-CSRF header."""
-    return {"csrf": _issue_csrf(response)}
+def csrf(response: Response, conn: sqlite3.Connection = Depends(get_conn)):
+    """Issues the cm_csrf cookie; the page copies it into the X-CSRF header.
+    setup_needed tells the page whether to show the first-run form."""
+    return {"csrf": _issue_csrf(response), "setup_needed": not is_setup(conn)}
 
 
 @router.post("/setup")

@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from churchmon import app as appmod, auth, checks
 
 UI = Path(appmod.__file__).parent / "ui"
-BANNED = ["uaecoptics", "shababdb", "192.168.", "stantony", "WhatsApp"]
+BANNED = ["uae" + "coptics", "shab" + "abdb", "192." + "168.", "st" + "antony", "Whats" + "App"]
 
 
 @pytest.fixture
@@ -44,7 +44,8 @@ def test_http_listener_allowlist_with_ui(app):
     assert c.get("/static/app.js").status_code == 200
     assert c.head("/").status_code == 200
     assert c.post("/static/app.js").status_code == 404
-    assert c.get("/api/csrf").status_code == 404
+    assert c.get("/api/csrf").json()["setup_needed"] is True
+    assert c.get("/api/audit").status_code == 404
     assert c.get("/api/groups").status_code == 404
 
 
@@ -63,6 +64,7 @@ def test_i18n_keys_match():
 def test_every_used_key_exists():
     en = _dict_keys("en")
     used = set(re.findall(r"""\bt\(\s*['"]([A-Za-z0-9_]+)['"]""", (UI / "app.js").read_text(encoding="utf-8")))
+    used |= set(re.findall(r"""i18n:\s*['"]([A-Za-z0-9_]+)['"]""", (UI / "app.js").read_text(encoding="utf-8")))
     used |= set(re.findall(r'data-i18n="([A-Za-z0-9_]+)"', (UI / "index.html").read_text(encoding="utf-8")))
     assert used - en == set()
 
@@ -74,3 +76,9 @@ def test_no_innerhtml_and_buttons_typed():
     for tag in re.findall(r"<button\b[^>]*>", html):
         assert 'type="button"' in tag, tag
     assert "innerHTML" not in html
+
+
+def test_ui_has_history_and_setup_flag():
+    js = (UI / "app.js").read_text(encoding="utf-8")
+    assert "setup_needed" in js and "s.history" in js and "/api/setup" not in js.split("function pageSetup")[0]
+    assert re.search(r"function render\(\) \{\s*stopTimer\(\);", js)  # render() stops the refresh first

@@ -113,7 +113,10 @@ const I18N = {
     colTarget: "الهدف",
     colOutcome: "النتيجة",
     noAudit: "لا توجد عمليات مسجلة.",
-    autoRefresh: "يتحدث تلقائياً كل 15 ثانية"
+    autoRefresh: "يتحدث تلقائياً كل 15 ثانية",
+    history24: "آخر 24 ساعة",
+    copyNow: "انسخ الأمر الآن. لن يظهر مرة أخرى.",
+    joinExpired: "انتهت صلاحية الأمر (15 دقيقة). أنشئ أمراً جديداً."
   },
   en: {
     appName: "Church Monitor",
@@ -228,6 +231,9 @@ const I18N = {
     colTarget: "Target",
     colOutcome: "Outcome",
     noAudit: "No actions recorded.",
-    autoRefresh: "Refreshes every 15 seconds"
+    autoRefresh: "Refreshes every 15 seconds",
+    history24: "Last 24 hours",
+    copyNow: "Copy the command now. It is not shown again.",
+    joinExpired: "The command expired (15 minutes). Create a new one."
   }
 };
