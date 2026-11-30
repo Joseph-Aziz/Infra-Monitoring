@@ -1,0 +1,103 @@
+"""SQLite storage for Church Monitor."""
+import sqlite3
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+CREATE TABLE IF NOT EXISTS admin (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    pw_hash TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS servers (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    ip TEXT,
+    host_key TEXT,
+    created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS services (
+    id INTEGER PRIMARY KEY,
+    server_id INTEGER REFERENCES servers(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    grp TEXT,
+    kind TEXT NOT NULL CHECK (kind IN ('http','tcp','systemd','docker')),
+    target TEXT,
+    host TEXT,
+    port INTEGER,
+    url TEXT,
+    contains TEXT,
+    monitored INTEGER NOT NULL DEFAULT 1,
+    restart_allowed INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS join_codes (
+    code TEXT PRIMARY KEY,
+    server_id INTEGER REFERENCES servers(id) ON DELETE CASCADE,
+    purpose TEXT NOT NULL CHECK (purpose IN ('join','allow_restart')),
+    expires_at TEXT NOT NULL,
+    used INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS results (
+    service_id INTEGER NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+    ts TEXT NOT NULL,
+    ok INTEGER NOT NULL,
+    detail TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_results_service_ts ON results(service_id, ts);
+CREATE TABLE IF NOT EXISTS audit (
+    ts TEXT NOT NULL,
+    actor TEXT,
+    action TEXT,
+    target TEXT,
+    outcome TEXT
+);
+CREATE TABLE IF NOT EXISTS groups (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    ok_text TEXT,
+    warn_text TEXT,
+    bad_text TEXT,
+    fix_text TEXT,
+    ord INTEGER NOT NULL DEFAULT 0
+);
+"""
+
+# (name, ok, warn, bad, fix)
+_STARTER_GROUPS = [
+    ("Website", "The website is working.", "The website is slow or partly working.",
+     "The website is not available.", "Ask your technical contact to check the web server."),
+    ("Members system", "The members system is working.", "The members system is slow or partly working.",
+     "The members system is not available.", "Ask your technical contact to check the members system."),
+    ("Database", "The database is working.", "The database is slow or partly working.",
+     "The database is not available.", "Ask your technical contact to check the database."),
+    ("Messaging", "Messaging is working.", "Messaging is slow or partly working.",
+     "Messaging is not available.", "Ask your technical contact to check the messaging service."),
+    ("Remote access", "Remote access is working.", "Remote access is slow or partly working.",
+     "Remote access is not available.", "Ask your technical contact to check remote access."),
+    ("Backups", "Backups are running.", "Backups are late or incomplete.",
+     "Backups are not running.", "Ask your technical contact to check the backup job."),
+    ("Servers", "The servers are working.", "Some servers are slow or partly working.",
+     "A server is not available.", "Ask your technical contact to check the server."),
+]
+
+
+def connect(path: str) -> sqlite3.Connection:
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.executescript(SCHEMA)
+    conn.commit()
+    return conn
+
+
+def seed_groups(conn: sqlite3.Connection) -> None:
+    """Insert the generic starter groups if the groups table is empty."""
+    if conn.execute("SELECT COUNT(*) FROM groups").fetchone()[0]:
+        return
+    conn.executemany(
+        "INSERT INTO groups(name, ok_text, warn_text, bad_text, fix_text, ord) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        [(*g, i) for i, g in enumerate(_STARTER_GROUPS)],
+    )
+    conn.commit()
