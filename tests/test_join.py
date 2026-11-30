@@ -1,7 +1,9 @@
 import hashlib
 import re
 import shutil
+import sqlite3
 import subprocess
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -14,6 +16,8 @@ PUB = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItestkeytestkeytestkeytestkeytestkeyt
 FP = "ab" * 32
 HK = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIhostkeyhostkeyhostkeyhostkeyhostkey00"
 BASE = "https://dash.example.test:8443"
+ROOT = Path(__file__).resolve().parent.parent
+UNINSTALL = str(ROOT / "host" / "uninstall.sh")
 
 
 @pytest.fixture
@@ -183,7 +187,7 @@ def test_join_script_shellcheck(seeded, tmp_path):
         p.write_bytes(join.render_script(seeded, code, BASE))
         r = subprocess.run(["shellcheck", "-S", "warning", str(p)], capture_output=True, text=True)
         assert r.returncode == 0, r.stdout
-    r = subprocess.run(["shellcheck", "-S", "warning", "host/uninstall.sh"], capture_output=True, text=True)
+    r = subprocess.run(["shellcheck", "-S", "warning", UNINSTALL], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout
 
 
@@ -196,7 +200,7 @@ def test_scripts_parse_with_bash(seeded, tmp_path):
         p = tmp_path / f"s{i}.sh"
         p.write_bytes(join.render_script(seeded, code, BASE))
         assert subprocess.run(["bash", "-n", str(p)]).returncode == 0
-    assert subprocess.run(["bash", "-n", "host/uninstall.sh"]).returncode == 0
+    assert subprocess.run(["bash", "-n", UNINSTALL]).returncode == 0
 
 
 def test_render_rejects_bad_settings(seeded):
@@ -206,3 +210,114 @@ def test_render_rejects_bad_settings(seeded):
     auth._set_setting(seeded, "ssh_pubkey", "ssh-ed25519 AAAA'; rm -rf / #")
     with pytest.raises(ValueError):
         join.render_script(seeded, code, BASE)
+
+
+def test_wrong_csrf_rejected_when_logged_in(client, seeded):
+    admin_login(client)
+    r = client.post("/api/join-codes", json={"name": "Hall"}, headers={"X-CSRF": "wrong"})
+    assert r.status_code == 403
+    assert seeded.execute("SELECT COUNT(*) FROM servers").fetchone()[0] == 0
+
+
+def test_create_code_failure_leaves_nothing(client, seeded):
+    admin_login(client)
+    auth._set_setting(seeded, "ssh_pubkey", "")
+    r = client.post("/api/join-codes", json={"name": "Hall"})
+    assert r.status_code == 503
+    assert seeded.execute("SELECT COUNT(*) FROM servers").fetchone()[0] == 0
+    assert seeded.execute("SELECT COUNT(*) FROM join_codes").fetchone()[0] == 0
+
+
+def test_create_code_bad_names_leave_nothing(client, seeded):
+    admin_login(client)
+    seeded.execute("INSERT INTO servers(name) VALUES ('s')")
+    seeded.commit()
+    r = client.post("/api/join-codes", json={"server_id": 1, "purpose": "allow_restart", "allow": ["bad name"]})
+    assert r.status_code == 422
+    assert seeded.execute("SELECT COUNT(*) FROM join_codes").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("purpose", ["join", "allow_restart"])
+def test_create_code_unknown_server(client, seeded, purpose):
+    admin_login(client)
+    r = client.post("/api/join-codes", json={"server_id": 999, "purpose": purpose})
+    assert r.status_code == 422 and "Unknown server" in r.text
+    assert seeded.execute("SELECT COUNT(*) FROM join_codes").fetchone()[0] == 0
+
+
+def test_done_failure_keeps_code_retryable(client, seeded, monkeypatch):
+    seeded.execute("INSERT INTO servers(name, ip, host_key) VALUES ('s', '192.0.2.1', ?)", (HK,))
+    seeded.execute("INSERT INTO services(server_id, name, kind, target) VALUES (1, 'nginx', 'systemd', 'nginx')")
+    seeded.commit()
+    code = join.new_code(seeded, 1, "allow_restart")
+    monkeypatch.setattr(join, "ssh_ctl", lambda srv, cmd, **k: ("", "boom", 255))
+    r = client.post(f"/join/{code}/done")
+    assert r.status_code == 200 and r.json()["synced"] is False
+    assert seeded.execute("SELECT used FROM join_codes").fetchone()[0] == 0
+    monkeypatch.setattr(join, "ssh_ctl", lambda srv, cmd, **k: ("nginx systemd nginx restart", "", 0))
+    assert client.post(f"/join/{code}/done").json()["synced"] is True
+    assert seeded.execute("SELECT restart_allowed FROM services").fetchone()[0] == 1
+    assert client.post(f"/join/{code}/done").status_code == 410
+
+
+def test_script_bytes_frozen_at_creation(client, seeded):
+    admin_login(client)
+    r = client.post("/api/join-codes", json={"name": "Hall"}, headers={"host": "one.example.test"})
+    code, cmd = r.json()["code"], r.json()["command"]
+    sha = re.search(r"([0-9a-f]{64})  join", cmd).group(1)
+    for host in ("one.example.test", "evil.example.test"):
+        body = client.get(f"/join/{code}/script", headers={"host": host}).content
+        assert hashlib.sha256(body).hexdigest() == sha
+
+
+def test_tcp_host_update_only_port_services(client, seeded):
+    code = join.new_code(seeded, None, "join")
+    client.post(f"/join/{code}/report", json=REPORT)
+    seeded.execute("INSERT INTO services(server_id, name, kind, host, port) VALUES (1, 'custom', 'tcp', 'other.test', 9)")
+    seeded.commit()
+    code = join.new_code(seeded, None, "join")
+    client.post(f"/join/{code}/report", json=dict(REPORT, ip="192.0.2.50"))
+    assert seeded.execute("SELECT host FROM services WHERE name='custom'").fetchone()[0] == "other.test"
+
+
+def test_db_migrates_old_join_codes_table(tmp_path):
+    path = str(tmp_path / "old.db")
+    old = sqlite3.connect(path)
+    old.executescript("CREATE TABLE join_codes (code TEXT PRIMARY KEY, server_id INTEGER, purpose TEXT NOT NULL, "
+                      "expires_at TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0);")
+    old.commit()
+    old.close()
+    conn = db.connect(path)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(join_codes)")}
+    assert {"changes", "base_url"} <= cols
+
+
+def _rewrite(tmp_path, changes, units):
+    script = (ROOT / "host" / "allow-restart.sh.tmpl").read_text(encoding="utf-8")
+    func = script[script.index("# BEGIN rewrite_units"):script.index("# END rewrite_units")]
+    (tmp_path / "c").write_bytes(changes.encode())
+    (tmp_path / "u").write_bytes(units.encode())
+    r = subprocess.run(["bash", "-c", func + '\nrewrite_units "$1" "$2"', "bash",
+                        str(tmp_path / "c"), str(tmp_path / "u")], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return r.stdout.replace("\r\n", "\n")
+
+
+UNITS = "nginx systemd nginx\ndb docker db restart\nother systemd other\n"
+
+
+@pytest.mark.skipif(not shutil.which("bash"), reason="bash absent")
+def test_rewrite_units_empty_changes_keeps_file(tmp_path):
+    assert _rewrite(tmp_path, "", UNITS) == UNITS
+
+
+@pytest.mark.skipif(not shutil.which("bash"), reason="bash absent")
+def test_rewrite_units_one_allow(tmp_path):
+    assert _rewrite(tmp_path, "+nginx\n", UNITS) == (
+        "nginx systemd nginx restart\ndb docker db restart\nother systemd other\n")
+
+
+@pytest.mark.skipif(not shutil.which("bash"), reason="bash absent")
+def test_rewrite_units_one_deny(tmp_path):
+    assert _rewrite(tmp_path, "-db\n", UNITS) == (
+        "nginx systemd nginx\ndb docker db\nother systemd other\n")

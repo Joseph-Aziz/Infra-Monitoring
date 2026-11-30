@@ -10,6 +10,26 @@ CONF=/etc/churchmon/units
 
 die() { echo "churchmon: $*" >&2; exit 1; }
 
+# BEGIN rewrite_units
+# rewrite_units CHANGES UNITS: print UNITS with +name / -name from CHANGES applied.
+# Reads CHANGES inside awk (not as a first file), so an empty CHANGES is harmless.
+rewrite_units() {
+  CHANGES_FILE="$1" awk '
+    BEGIN {
+      changes = ENVIRON["CHANGES_FILE"]
+      while ((getline line < changes) > 0)
+        if (line != "") op[substr(line, 2)] = substr(line, 1, 1)
+      close(changes)
+    }
+    ($1 in op) && NF >= 3 {
+      if (op[$1] == "+") print $1, $2, $3, "restart"; else print $1, $2, $3
+      next
+    }
+    { print }
+  ' "$2"
+}
+# END rewrite_units
+
 [ "$(id -u)" -eq 0 ] || die "run this with sudo"
 [ -n "${BASH_VERSION:-}" ] || die "bash is required"
 for tool in curl openssl sha256sum awk; do
@@ -44,14 +64,8 @@ while read -r entry; do
   esac
 done <"$TMP/names"
 
-awk '
-  NR == FNR { op[substr($0, 2)] = substr($0, 1, 1); next }
-  ($1 in op) && NF >= 3 {
-    if (op[$1] == "+") print $1, $2, $3, "restart"; else print $1, $2, $3
-    next
-  }
-  { print }
-' "$TMP/changes" "$CONF" >"$TMP/units"
+rewrite_units "$TMP/changes" "$CONF" >"$TMP/units"
+[ -s "$TMP/units" ] || die "refusing to install an empty units file"
 install -m 644 -o root -g root "$TMP/units" "$CONF"
 
 curl -fsS --cacert "$TMP/dash.pem" -X POST "$BASE_URL/join/$CODE/done" >/dev/null \

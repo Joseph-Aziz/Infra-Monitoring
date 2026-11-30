@@ -36,7 +36,9 @@ CREATE TABLE IF NOT EXISTS join_codes (
     server_id INTEGER REFERENCES servers(id) ON DELETE CASCADE,
     purpose TEXT NOT NULL CHECK (purpose IN ('join','allow_restart')),
     expires_at TEXT NOT NULL,
-    used INTEGER NOT NULL DEFAULT 0
+    used INTEGER NOT NULL DEFAULT 0,
+    changes TEXT,
+    base_url TEXT
 );
 CREATE TABLE IF NOT EXISTS results (
     service_id INTEGER NOT NULL REFERENCES services(id) ON DELETE CASCADE,
@@ -82,6 +84,14 @@ _STARTER_GROUPS = [
 ]
 
 
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Add columns introduced after first release to existing databases."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(join_codes)")}
+    for col in ("changes", "base_url"):
+        if col not in cols:
+            conn.execute(f"ALTER TABLE join_codes ADD COLUMN {col} TEXT")
+
+
 def connect(path: str) -> sqlite3.Connection:
     conn = sqlite3.connect(path, check_same_thread=False)  # shared with FastAPI worker threads
     conn.row_factory = sqlite3.Row
@@ -89,6 +99,7 @@ def connect(path: str) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=5000")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     conn.commit()
     return conn
 

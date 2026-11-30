@@ -87,12 +87,18 @@ if command -v docker >/dev/null 2>&1; then
     echo "$name docker $name" >>"$TMP/found"
   done < <(docker ps --format '{{.Names}}' 2>/dev/null || true)
 fi
-ports=$(ss -ltnH 2>/dev/null | awk '{n=split($4,a,":"); p=a[n]; if (p ~ /^[0-9]+$/) print p}' | sort -nu | paste -sd, -)
+ports=$(ss -ltnH 2>/dev/null | awk '{
+  a = $4; p = a; sub(/.*:/, "", p); h = a; sub(/:[0-9]+$/, "", h)
+  if (h ~ /^127\./ || h == "[::1]" || h == "::1") next
+  if (p ~ /^[0-9]+$/) print p
+}' | sort -nu | paste -sd, -)
 
 # units file: keep existing lines (and their restart flags), add newly found names status-only
 if [ -r "$CONF_DIR/units" ]; then cp "$CONF_DIR/units" "$TMP/units"; else : >"$TMP/units"; fi
 while read -r name kind target; do
-  grep -q "^$name " "$TMP/units" || echo "$name $kind $target" >>"$TMP/units"
+  if ! awk -v n="$name" '$1 == n { f = 1 } END { exit !f }' "$TMP/units"; then
+    echo "$name $kind $target" >>"$TMP/units"
+  fi
 done <"$TMP/found"
 install -m 644 -o root -g root "$TMP/units" "$CONF_DIR/units"
 

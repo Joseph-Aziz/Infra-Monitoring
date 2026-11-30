@@ -36,6 +36,18 @@ _TARGET_RE = re.compile(r"^[A-Za-z0-9_.@][A-Za-z0-9_.@-]*$")  # same as the wrap
 _TOKEN_RE = re.compile(r"\{(CODE|BASE_URL|PUBKEY|CERT_SHA256|WRAPPER)\}")
 
 
+class JoinError(ValueError):
+    """Base class for join problems."""
+
+
+class InvalidInput(JoinError):
+    """Caller supplied something unusable (HTTP 422)."""
+
+
+class ConfigUnavailable(JoinError):
+    """Dashboard is missing key, certificate or template material (HTTP 503)."""
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -51,14 +63,17 @@ def _setting(conn, key):
 
 # ---- codes ---------------------------------------------------------------
 
-def new_code(conn: sqlite3.Connection, server_id: int | None, purpose: str) -> str:
+def new_code(conn: sqlite3.Connection, server_id: int | None, purpose: str,
+             base_url: str | None = None, commit: bool = True) -> str:
+    """base_url, when given, is frozen on the code so the script bytes never change."""
     if purpose not in TEMPLATES:
-        raise ValueError("bad purpose")
+        raise InvalidInput("bad purpose")
     code = secrets.token_urlsafe(24)
     conn.execute(
-        "INSERT INTO join_codes(code, server_id, purpose, expires_at, used) VALUES (?, ?, ?, ?, 0)",
-        (code, server_id, purpose, _ts(_now() + CODE_TTL)))
-    conn.commit()
+        "INSERT INTO join_codes(code, server_id, purpose, expires_at, used, base_url) VALUES (?, ?, ?, ?, 0, ?)",
+        (code, server_id, purpose, _ts(_now() + CODE_TTL), base_url))
+    if commit:
+        conn.commit()
     return code
 
 
@@ -72,28 +87,29 @@ def _valid_code(conn, code: str, purpose: str | None = None):
     return row
 
 
-def _consume(conn, code: str) -> None:
+def _consume(conn, code: str, commit: bool = True) -> None:
     cur = conn.execute("UPDATE join_codes SET used = 1 WHERE code = ? AND used = 0 AND expires_at > ?",
                        (code, _ts(_now())))
-    conn.commit()
+    if commit:
+        conn.commit()
     if cur.rowcount != 1:
         raise HTTPException(410, "This command has expired or was already used")
 
 
-def set_restart_changes(conn, code: str, allow: list[str], deny: list[str]) -> None:
-    """Remember which names an allow_restart code should add/remove `restart` for."""
+def set_restart_changes(conn, code: str, allow: list[str], deny: list[str], commit: bool = True) -> None:
+    """Remember which names an allow_restart code should add/remove `restart` for.
+    Stored on the code's own row, so it disappears with the code."""
     for n in (*allow, *deny):
         if not NAME_RE.fullmatch(n):
-            raise ValueError("invalid service name")
-    conn.execute(
-        "INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        (f"restart_changes:{code}", json.dumps({"allow": allow, "deny": deny})))
-    conn.commit()
+            raise InvalidInput("invalid service name")
+    conn.execute("UPDATE join_codes SET changes = ? WHERE code = ?",
+                 (json.dumps({"allow": allow, "deny": deny}), code))
+    if commit:
+        conn.commit()
 
 
-def _restart_changes(conn, code) -> dict:
-    raw = _setting(conn, f"restart_changes:{code}")
-    return json.loads(raw) if raw else {"allow": [], "deny": []}
+def _restart_changes(row) -> dict:
+    return json.loads(row["changes"]) if row["changes"] else {"allow": [], "deny": []}
 
 
 # ---- script rendering ----------------------------------------------------
@@ -101,19 +117,22 @@ def _restart_changes(conn, code) -> dict:
 def render_script(conn: sqlite3.Connection, code: str, base_url: str) -> bytes:
     row = conn.execute("SELECT purpose FROM join_codes WHERE code = ?", (code,)).fetchone()
     if row is None or not _CODE_RE.fullmatch(code):
-        raise ValueError("unknown code")
+        raise InvalidInput("unknown code")
     pubkey, fp = _setting(conn, "ssh_pubkey") or "", (_setting(conn, "tls_fingerprint") or "").lower()
     base_url = base_url.rstrip("/")
     if not _BASE_RE.fullmatch(base_url):
-        raise ValueError("invalid base url")
+        raise InvalidInput("invalid base url")
     if not _PUBKEY_RE.fullmatch(pubkey):
-        raise ValueError("dashboard ssh key not available")
+        raise ConfigUnavailable("dashboard ssh key not available")
     if not _FP_RE.fullmatch(fp):
-        raise ValueError("dashboard certificate fingerprint not available")
-    wrapper = (HOST_DIR / "churchmon-ctl").read_text(encoding="utf-8").replace("\r\n", "\n")
+        raise ConfigUnavailable("dashboard certificate fingerprint not available")
+    try:
+        wrapper = (HOST_DIR / "churchmon-ctl").read_text(encoding="utf-8").replace("\r\n", "\n")
+        template = (HOST_DIR / TEMPLATES[row["purpose"]]).read_text(encoding="utf-8").replace("\r\n", "\n")
+    except OSError:
+        raise ConfigUnavailable("host files not available")
     if WRAPPER_EOF in wrapper:
-        raise ValueError("wrapper contains heredoc marker")
-    template = (HOST_DIR / TEMPLATES[row["purpose"]]).read_text(encoding="utf-8").replace("\r\n", "\n")
+        raise ConfigUnavailable("wrapper contains heredoc marker")
     values = {"CODE": code, "BASE_URL": base_url, "PUBKEY": pubkey, "CERT_SHA256": fp,
               "WRAPPER": wrapper.rstrip("\n")}
     # single pass so substituted text is never re-scanned for tokens
@@ -127,7 +146,9 @@ def command(base_url: str, code: str, script_bytes: bytes) -> str:
             f'echo "{sha}  join.sh" | sha256sum -c && sudo bash join.sh')
 
 
-def _base_url(conn, request: Request) -> str:
+def _base_url(conn, request: Request, row=None) -> str:
+    if row is not None and row["base_url"]:
+        return row["base_url"]
     return (_setting(conn, "public_url") or str(request.base_url)).rstrip("/")
 
 
@@ -224,7 +245,8 @@ def _upsert_services(conn, sid: int, rep: ReportIn) -> None:
         else:
             conn.execute("INSERT INTO services(server_id, name, kind, target, monitored) VALUES (?, ?, ?, ?, 0)",
                          (sid, s.name, s.kind, s.target))
-    conn.execute("UPDATE services SET host = ? WHERE server_id = ? AND kind = 'tcp'", (rep.ip, sid))
+    conn.execute("UPDATE services SET host = ? WHERE server_id = ? AND kind = 'tcp' AND name LIKE 'port-%'",
+                 (rep.ip, sid))
     for port in dict.fromkeys(rep.ports):
         row = conn.execute("SELECT id FROM services WHERE server_id = ? AND kind = 'tcp' AND port = ?",
                            (sid, port)).fetchone()
@@ -242,23 +264,25 @@ admin = APIRouter(prefix="/api", dependencies=[Depends(require_admin_csrf)])
 
 @public.get("/{code}/script")
 def get_script(code: str, request: Request, conn: sqlite3.Connection = Depends(get_conn)):
-    _valid_code(conn, code)
+    row = _valid_code(conn, code)
     try:
-        body = render_script(conn, code, _base_url(conn, request))
-    except ValueError as e:
+        body = render_script(conn, code, _base_url(conn, request, row))
+    except ConfigUnavailable as e:
         raise HTTPException(503, str(e))
+    except InvalidInput as e:
+        raise HTTPException(422, str(e))
     return Response(body, media_type="text/x-shellscript", headers={"Cache-Control": "no-store"})
 
 
 @public.post("/{code}/report")
 def report(code: str, rep: ReportIn, conn: sqlite3.Connection = Depends(get_conn)):
     row = _valid_code(conn, code, "join")
-    _consume(conn, code)
     try:
+        _consume(conn, code, commit=False)
         sid = _upsert_server(conn, row, rep)
         _upsert_services(conn, sid, rep)
         conn.commit()
-    except Exception:
+    except BaseException:
         conn.rollback()
         raise
     return {"ok": True, "server_id": sid}
@@ -266,8 +290,7 @@ def report(code: str, rep: ReportIn, conn: sqlite3.Connection = Depends(get_conn
 
 @public.get("/{code}/names")
 def names(code: str, conn: sqlite3.Connection = Depends(get_conn)):
-    _valid_code(conn, code, "allow_restart")
-    ch = _restart_changes(conn, code)
+    ch = _restart_changes(_valid_code(conn, code, "allow_restart"))
     lines = [f"+{n}" for n in ch["allow"]] + [f"-{n}" for n in ch["deny"]]
     return Response("\n".join(lines) + ("\n" if lines else ""), media_type="text/plain")
 
@@ -275,22 +298,28 @@ def names(code: str, conn: sqlite3.Connection = Depends(get_conn)):
 @public.post("/{code}/done")
 def done(code: str, conn: sqlite3.Connection = Depends(get_conn)):
     row = _valid_code(conn, code, "allow_restart")
-    _consume(conn, code)
     server = conn.execute("SELECT * FROM servers WHERE id = ?", (row["server_id"],)).fetchone()
-    out, _err, rc = ssh_ctl(server, "list") if server else ("", "", 255)
-    if rc != 0:
+    try:
+        out, _err, rc = ssh_ctl(server, "list") if server else ("", "", 255)
+    except ValueError:
+        rc, out = 255, ""
+    if rc != 0:  # code stays usable until it expires so the admin can retry
         return {"ok": True, "synced": False}
     allowed = set()
     for line in out.splitlines():
         parts = line.split()
         if len(parts) >= 4 and parts[3] == "restart" and NAME_RE.fullmatch(parts[0]):
             allowed.add(parts[0])
-    for r in conn.execute("SELECT id, name FROM services WHERE server_id = ? AND kind IN ('systemd','docker')",
-                          (server["id"],)).fetchall():
-        conn.execute("UPDATE services SET restart_allowed = ? WHERE id = ?",
-                     (1 if r["name"] in allowed else 0, r["id"]))
-    conn.execute("DELETE FROM settings WHERE key = ?", (f"restart_changes:{code}",))
-    conn.commit()
+    try:
+        _consume(conn, code, commit=False)
+        for r in conn.execute("SELECT id, name FROM services WHERE server_id = ? AND kind IN ('systemd','docker')",
+                              (server["id"],)).fetchall():
+            conn.execute("UPDATE services SET restart_allowed = ? WHERE id = ?",
+                         (1 if r["name"] in allowed else 0, r["id"]))
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
     return {"ok": True, "synced": True}
 
 
@@ -307,23 +336,33 @@ def create_code(body: CodeIn, request: Request, conn: sqlite3.Connection = Depen
     if body.purpose not in TEMPLATES:
         raise HTTPException(422, "Invalid purpose")
     sid = body.server_id
-    if body.purpose == "allow_restart":
-        if not sid or not conn.execute("SELECT 1 FROM servers WHERE id = ?", (sid,)).fetchone():
-            raise HTTPException(422, "Unknown server")
-    elif sid is None:
-        name = (body.name or "").strip()
-        if not name:
-            raise HTTPException(422, "Server name required")
-        sid = conn.execute("INSERT INTO servers(name, created_at) VALUES (?, ?)", (name, _ts(_now()))).lastrowid
-        conn.commit()
-    code = new_code(conn, sid, body.purpose)
+    if sid is not None and not conn.execute("SELECT 1 FROM servers WHERE id = ?", (sid,)).fetchone():
+        raise HTTPException(422, "Unknown server")
+    if body.purpose == "allow_restart" and sid is None:
+        raise HTTPException(422, "Unknown server")
+    name = (body.name or "").strip()
+    if body.purpose == "join" and sid is None and not name:
+        raise HTTPException(422, "Server name required")
+    base = _base_url(conn, request)
+    # one transaction: a failure anywhere leaves no server row and no code behind
     try:
+        if body.purpose == "join" and sid is None:
+            sid = conn.execute("INSERT INTO servers(name, created_at) VALUES (?, ?)",
+                               (name, _ts(_now()))).lastrowid
+        code = new_code(conn, sid, body.purpose, base_url=base, commit=False)
         if body.purpose == "allow_restart":
-            set_restart_changes(conn, code, body.allow, body.deny)
-        base = _base_url(conn, request)
+            set_restart_changes(conn, code, body.allow, body.deny, commit=False)
         script = render_script(conn, code, base)
-    except ValueError as e:
-        raise HTTPException(422 if "name" in str(e) else 503, str(e))
+        conn.commit()
+    except ConfigUnavailable as e:
+        conn.rollback()
+        raise HTTPException(503, str(e))
+    except InvalidInput as e:
+        conn.rollback()
+        raise HTTPException(422, str(e))
+    except BaseException:
+        conn.rollback()
+        raise
     return {"code": code, "server_id": sid, "command": command(base, code, script)}
 
 
