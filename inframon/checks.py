@@ -1,7 +1,7 @@
 """Read-only service checks. Each check returns (ok: bool, detail: str).
 
 SSH kinds only ever send `status <name>`, `restart <name>`, `list` or `metrics` to the
-host's forced-command wrapper (churchmon-ctl).
+host's forced-command wrapper (inframon-ctl).
 """
 import os
 import re
@@ -14,8 +14,8 @@ import httpx
 
 from . import metrics
 
-DATA_DIR = os.environ.get("CHURCHMON_DATA", "/data")  # module setting; tests override
-SSH_USER = "churchmon"
+DATA_DIR = os.environ.get("INFRAMON_DATA", "/data")  # module setting; tests override
+SSH_USER = "inframon"
 NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 SSH_EXPECT = {"systemd": "active", "docker": "true"}
 IDENTITY_MARKERS = ("REMOTE HOST IDENTIFICATION HAS CHANGED", "Host key verification failed")
@@ -81,7 +81,7 @@ def ssh_ctl(server, command: str, timeout: int = SSH_TIMEOUT) -> tuple[str, str,
             or (action in ("list", "metrics")) != (name == "") \
             or (name and not NAME_RE.fullmatch(name)):
         raise ValueError("invalid ssh command")
-    fd, known = tempfile.mkstemp(prefix="churchmon-kh-")  # mode 0600
+    fd, known = tempfile.mkstemp(prefix="inframon-kh-")  # mode 0600
     try:
         with os.fdopen(fd, "w") as f:
             f.write(f"{server['ip']} {key}\n")

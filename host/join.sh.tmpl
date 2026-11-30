@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Church Monitor: connect this server to the dashboard.
-# Creates a limited "churchmon" user, installs the status wrapper and reports what runs here.
+# Infra Monitor: connect this server to the dashboard.
+# Creates a limited "inframon" user, installs the status wrapper and reports what runs here.
 set -euo pipefail
 
 BASE_URL='{BASE_URL}'
 CODE='{CODE}'
 PUBKEY='{PUBKEY}'
 CERT_SHA256='{CERT_SHA256}'
-USER_NAME=churchmon
-WRAPPER=/usr/local/bin/churchmon-ctl
-CONF_DIR=/etc/churchmon
-SUDOERS=/etc/sudoers.d/churchmon
+USER_NAME=inframon
+WRAPPER=/usr/local/bin/inframon-ctl
+CONF_DIR=/etc/inframon
+SUDOERS=/etc/sudoers.d/inframon
 
-die() { echo "churchmon: $*" >&2; exit 1; }
+die() { echo "inframon: $*" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "run this with sudo"
 [ -n "${BASH_VERSION:-}" ] || die "bash is required"
@@ -56,15 +56,15 @@ pcurl() {
 
 # --- 2. user, wrapper, units file
 if ! id "$USER_NAME" >/dev/null 2>&1; then
-  useradd --system --create-home --home-dir /var/lib/churchmon --shell /bin/sh "$USER_NAME"
+  useradd --system --create-home --home-dir /var/lib/inframon --shell /bin/sh "$USER_NAME"
 fi
 usermod -p '*' "$USER_NAME"   # no password, but not locked (sshd refuses locked accounts)
 home=$(getent passwd "$USER_NAME" | cut -d: -f6)
 group=$(id -gn "$USER_NAME")
 
-cat >"$TMP/wrapper" <<'CHURCHMON_WRAPPER_EOF'
+cat >"$TMP/wrapper" <<'INFRAMON_WRAPPER_EOF'
 {WRAPPER}
-CHURCHMON_WRAPPER_EOF
+INFRAMON_WRAPPER_EOF
 install -m 755 -o root -g root "$TMP/wrapper" "$WRAPPER"
 
 install -d -m 755 -o root -g root "$CONF_DIR"

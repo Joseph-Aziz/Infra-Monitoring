@@ -1,4 +1,4 @@
-from churchmon import db
+from inframon import db
 
 TABLES = {"settings", "admin", "servers", "services", "join_codes",
           "results", "audit", "groups"}
@@ -54,3 +54,16 @@ def test_migration_adds_metric_columns(tmp_path):
     row = conn.execute("SELECT * FROM servers").fetchone()
     for col in ("cpu_pct", "mem_used", "mem_total", "disk_used", "disk_total", "ncpu", "metrics_at"):
         assert row[col] is None
+
+
+def test_legacy_db_name_and_setting_key_migrated(tmp_path):
+    import sqlite3
+    old = tmp_path / "churchmon.db"
+    c = sqlite3.connect(old)
+    c.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)")
+    c.execute("INSERT INTO settings VALUES ('church_name', 'X')")
+    c.commit(); c.close()
+    path = db.db_path_for(tmp_path)
+    assert path.endswith("inframon.db") and not old.exists()
+    conn = db.connect(path)
+    assert conn.execute("SELECT value FROM settings WHERE key='org_name'").fetchone()[0] == "X"

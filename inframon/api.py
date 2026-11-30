@@ -11,9 +11,9 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from churchmon import classify, join, metrics, poller
-from churchmon.auth import get_conn, require_admin_csrf
-from churchmon.checks import NAME_RE, ssh_ctl
+from inframon import classify, join, metrics, poller
+from inframon.auth import get_conn, require_admin_csrf
+from inframon.checks import NAME_RE, ssh_ctl
 
 TS_FMT = "%Y-%m-%dT%H:%M:%SZ"
 ACTOR = "admin"

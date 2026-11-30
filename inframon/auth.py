@@ -14,10 +14,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from pydantic import BaseModel, Field
 
-from churchmon import db
+from inframon import db
 
-SESSION_COOKIE = "cm_session"
-CSRF_COOKIE = "cm_csrf"
+SESSION_COOKIE = "im_session"
+CSRF_COOKIE = "im_csrf"
 CSRF_HEADER = "X-CSRF"
 SESSION_MAX_AGE = 12 * 3600
 MAX_FAILURES = 5
@@ -44,13 +44,13 @@ def set_password(conn: sqlite3.Connection, pw: str) -> None:
     conn.commit()
 
 
-def create_admin(conn: sqlite3.Connection, pw: str, church_name: str, lang: str) -> None:
+def create_admin(conn: sqlite3.Connection, pw: str, org_name: str, lang: str) -> None:
     """Atomic first-run setup: plain INSERT (IntegrityError if already set up),
     settings written in the same transaction."""
     pw_hash = _hasher.hash(pw)
     try:
         conn.execute("INSERT INTO admin(id, pw_hash) VALUES (1, ?)", (pw_hash,))
-        for k, v in (("church_name", church_name), ("lang", lang)):
+        for k, v in (("org_name", org_name), ("lang", lang)):
             conn.execute(
                 "INSERT INTO settings(key, value) VALUES (?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (k, v))
@@ -97,7 +97,7 @@ def session_secret(conn) -> str:
 
 
 def _serializer(conn) -> URLSafeTimedSerializer:
-    return URLSafeTimedSerializer(session_secret(conn), salt="cm-session")
+    return URLSafeTimedSerializer(session_secret(conn), salt="im-session")
 
 
 def get_conn(request: Request):
@@ -134,7 +134,7 @@ def require_admin(request: Request, conn: sqlite3.Connection = Depends(get_conn)
 # ---- CSRF (double submit) ------------------------------------------------
 
 def check_csrf(request: Request) -> None:
-    """Every non-GET request needs header X-CSRF equal to cookie cm_csrf."""
+    """Every non-GET request needs header X-CSRF equal to cookie im_csrf."""
     if request.method in ("GET", "HEAD", "OPTIONS"):
         return
     cookie = request.cookies.get(CSRF_COOKIE, "")
@@ -178,7 +178,7 @@ router = APIRouter(prefix="/api", dependencies=[Depends(check_csrf)])
 
 
 class SetupBody(BaseModel):
-    church_name: str = Field(max_length=100)
+    org_name: str = Field(max_length=100)
     password: str = Field(max_length=1024)
     lang: str = "en"
 
@@ -189,7 +189,7 @@ class LoginBody(BaseModel):
 
 @router.get("/csrf")
 def csrf(response: Response, conn: sqlite3.Connection = Depends(get_conn)):
-    """Issues the cm_csrf cookie; the page copies it into the X-CSRF header.
+    """Issues the im_csrf cookie; the page copies it into the X-CSRF header.
     setup_needed tells the page whether to show the first-run form."""
     return {"csrf": _issue_csrf(response), "setup_needed": not is_setup(conn)}
 
@@ -198,9 +198,9 @@ def csrf(response: Response, conn: sqlite3.Connection = Depends(get_conn)):
 def setup(body: SetupBody, response: Response, conn: sqlite3.Connection = Depends(get_conn)):
     if is_setup(conn):
         raise HTTPException(409, "Already set up")
-    name = body.church_name.strip()
+    name = body.org_name.strip()
     if not name or len(name) > 100:
-        raise HTTPException(422, "Invalid church name")
+        raise HTTPException(422, "Invalid organization name")
     if len(body.password) < MIN_PASSWORD:
         raise HTTPException(422, f"Password must be at least {MIN_PASSWORD} characters")
     if body.lang not in LANGS:

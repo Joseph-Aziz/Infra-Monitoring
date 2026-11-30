@@ -1,6 +1,6 @@
-# Church Monitor
+# Infra Monitor
 
-A small dashboard that shows, in plain language, whether the things your church depends on
+A small dashboard that shows, in plain language, whether the systems your organization depends on
 (website, members system, database, messaging, backups, servers) are working. It can also
 restart the services you explicitly allow. English and Arabic (RTL).
 
@@ -9,17 +9,17 @@ restart the services you explicitly allow. English and Arabic (RTL).
 You need a Linux machine with Docker and the Docker Compose plugin.
 
 ```
-curl -fsSL https://raw.githubusercontent.com/joseph-aziz/church-monitor/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/joseph-aziz/infra-monitor/main/install.sh | bash
 ```
 
-The script writes `~/church-monitor/docker-compose.yml`, starts the container and prints
-`https://<lan-ip>:8443`. Open it and complete the setup wizard (church name and admin password).
+The script writes `~/infra-monitor/docker-compose.yml`, starts the container and prints
+`https://<lan-ip>:8443`. Open it and complete the setup wizard (organization name and admin password).
 The browser will warn about the self-signed certificate; that is expected on first visit.
 
-Data lives in `~/church-monitor/data`. Backup is copying that folder. To upgrade:
+Data lives in `~/infra-monitor/data`. Backup is copying that folder. To upgrade:
 
 ```
-cd ~/church-monitor && docker compose pull && docker compose up -d
+cd ~/infra-monitor && docker compose pull && docker compose up -d
 ```
 
 To run from a clone of this repository instead: `docker compose up -d --build`.
@@ -47,7 +47,7 @@ server you added must be joined again.
 
 In the dashboard choose "Add server", give it a name, and paste the command it shows into a
 terminal on that server. It needs Linux with systemd and bash (Debian/Ubuntu, RHEL/Rocky/Alma).
-The command verifies a checksum, creates a locked `churchmon` user whose SSH key can only run the
+The command verifies a checksum, creates a locked `inframon` user whose SSH key can only run the
 status/restart wrapper, and lists what runs there. Tick what to monitor. The dashboard host
 itself is added the same way, using its LAN address.
 
@@ -65,7 +65,7 @@ The dashboard must be able to reach monitored servers on SSH port 22.
 On the dashboard host:
 
 ```
-cd ~/church-monitor && docker compose exec app python -m churchmon.cli reset-admin
+cd ~/infra-monitor && docker compose exec app python -m inframon.cli reset-admin
 ```
 
 ## Development

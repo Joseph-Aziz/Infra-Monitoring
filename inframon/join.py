@@ -17,15 +17,15 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
-from churchmon.classify import suggest_group
-from churchmon.auth import get_conn, require_admin_csrf
-from churchmon.checks import NAME_RE, ssh_ctl
+from inframon.classify import suggest_group
+from inframon.auth import get_conn, require_admin_csrf
+from inframon.checks import NAME_RE, ssh_ctl
 
 CODE_TTL = timedelta(minutes=15)
 TS_FMT = "%Y-%m-%dT%H:%M:%SZ"
-HOST_DIR = Path(os.environ.get("CHURCHMON_HOST_DIR") or Path(__file__).resolve().parent.parent / "host")
+HOST_DIR = Path(os.environ.get("INFRAMON_HOST_DIR") or Path(__file__).resolve().parent.parent / "host")
 TEMPLATES = {"join": "join.sh.tmpl", "allow_restart": "allow-restart.sh.tmpl"}
-WRAPPER_EOF = "CHURCHMON_WRAPPER_EOF"
+WRAPPER_EOF = "INFRAMON_WRAPPER_EOF"
 
 _CODE_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 _PUBKEY_RE = re.compile(r"^ssh-ed25519 [A-Za-z0-9+/]+={0,2}( [A-Za-z0-9_.@-]+)?$")
@@ -134,7 +134,7 @@ def render_script(conn: sqlite3.Connection, code: str, base_url: str) -> bytes:
     if not _FP_RE.fullmatch(fp):
         raise ConfigUnavailable("dashboard certificate fingerprint not available")
     try:
-        wrapper = (HOST_DIR / "churchmon-ctl").read_text(encoding="utf-8").replace("\r\n", "\n")
+        wrapper = (HOST_DIR / "inframon-ctl").read_text(encoding="utf-8").replace("\r\n", "\n")
         template = (HOST_DIR / TEMPLATES[row["purpose"]]).read_text(encoding="utf-8").replace("\r\n", "\n")
     except OSError:
         raise ConfigUnavailable("host files not available")

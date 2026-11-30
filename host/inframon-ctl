@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Forced command for the "churchmon" user on each monitored host.
-# Install as /usr/local/bin/churchmon-ctl (root:root, mode 755).
+# Forced command for the "inframon" user on each monitored host.
+# Install as /usr/local/bin/inframon-ctl (root:root, mode 755).
 # The dashboard's SSH key runs only this script, never a shell.
 # SSH_ORIGINAL_COMMAND must be exactly: status <name> | restart <name> | list | metrics
 # Kinds: systemd, docker. The units file is the only authority on what may be
@@ -11,7 +11,7 @@
 # and prints the state; a failed restart prints "failed" and exits 1.
 set -euo pipefail
 
-CONF="${CHURCHMON_UNITS:-/etc/churchmon/units}"   # <name> <systemd|docker> <target> [restart]
+CONF="${INFRAMON_UNITS:-/etc/inframon/units}"   # <name> <systemd|docker> <target> [restart]
 
 usage() {
   echo "usage: status <name> | restart <name> | list | metrics" >&2
@@ -32,14 +32,14 @@ fi
 
 if [[ "$action" == "metrics" ]]; then
   [[ -z "$name" ]] || usage
-  P="${CHURCHMON_PROC:-/proc}"
+  P="${INFRAMON_PROC:-/proc}"
   ncpu=$(nproc 2>/dev/null || grep -c '^processor' "$P/cpuinfo" 2>/dev/null || true)
   [[ "$ncpu" =~ ^[0-9]+$ && "$ncpu" -gt 0 ]] || ncpu=0
   sample() { awk '/^cpu /{t=0; for (i = 2; i <= NF; i++) t += $i; print t, $5 + $6; exit}' "$P/stat" 2>/dev/null || true; }
   cpu="-"
   s1=$(sample)
   if [[ -n "$s1" ]]; then
-    sleep "${CHURCHMON_CPU_INTERVAL:-1}" 2>/dev/null || true
+    sleep "${INFRAMON_CPU_INTERVAL:-1}" 2>/dev/null || true
     s2=$(sample)
     if [[ -n "$s2" ]]; then
       cpu=$(awk -v a="$s1" -v b="$s2" 'BEGIN {

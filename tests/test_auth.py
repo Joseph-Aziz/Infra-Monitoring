@@ -2,7 +2,7 @@ import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
-from churchmon import auth, bootstrap, cli, db
+from inframon import auth, bootstrap, cli, db
 
 
 @pytest.fixture
@@ -26,15 +26,15 @@ def client(conn, tmp_path):
     return c
 
 
-SETUP = {"church_name": "Test Church", "password": "correct horse", "lang": "ar"}
+SETUP = {"org_name": "Test Org", "password": "correct horse", "lang": "ar"}
 
 
 def test_setup_then_login(client, conn):
     assert client.get("/api/secret").status_code == 401
     assert client.post("/api/setup", json=SETUP).status_code == 200
     assert client.get("/api/secret").status_code == 200  # setup logs in
-    assert client.cookies.get("cm_session")
-    assert conn.execute("SELECT value FROM settings WHERE key='church_name'").fetchone()[0] == "Test Church"
+    assert client.cookies.get("im_session")
+    assert conn.execute("SELECT value FROM settings WHERE key='org_name'").fetchone()[0] == "Test Org"
     assert conn.execute("SELECT value FROM settings WHERE key='lang'").fetchone()[0] == "ar"
     assert auth.verify(conn, "correct horse") and not auth.verify(conn, "nope")
     client.post("/api/logout")
@@ -51,7 +51,7 @@ def test_session_cookie_flags(client):
 
 def test_tampered_session_rejected(client):
     client.post("/api/setup", json=SETUP)
-    client.cookies.set("cm_session", "garbage")
+    client.cookies.set("im_session", "garbage")
     assert client.get("/api/secret").status_code == 401
 
 
@@ -94,14 +94,14 @@ def test_reset_admin_cli(conn):
 
 
 def test_tls_and_ssh_key_persist(tmp_path, monkeypatch):
-    monkeypatch.setenv("PUBLIC_HOSTS", "10.1.2.3,church.example.org")
+    monkeypatch.setenv("PUBLIC_HOSTS", "10.1.2.3,infra.example.org")
     f1 = bootstrap.ensure_tls(tmp_path / "tls")
     f2 = bootstrap.ensure_tls(tmp_path / "tls")
     assert f1 == f2 and len(f1) == 64
     from cryptography import x509
     cert = x509.load_pem_x509_certificate((tmp_path / "tls" / "cert.pem").read_bytes())
     san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
-    assert "church.example.org" in san.get_values_for_type(x509.DNSName)
+    assert "infra.example.org" in san.get_values_for_type(x509.DNSName)
     assert any(str(i) == "10.1.2.3" for i in san.get_values_for_type(x509.IPAddress))
     k1 = bootstrap.ensure_ssh_key(tmp_path / "ssh")
     k2 = bootstrap.ensure_ssh_key(tmp_path / "ssh")
@@ -111,11 +111,11 @@ def test_tls_and_ssh_key_persist(tmp_path, monkeypatch):
 def test_setup_race_second_loses(client, conn, monkeypatch):
     assert client.post("/api/setup", json=SETUP).status_code == 200
     monkeypatch.setattr(auth, "is_setup", lambda c: False)  # simulate both passing the check
-    r = client.post("/api/setup", json={**SETUP, "password": "attacker pass", "church_name": "Evil"})
+    r = client.post("/api/setup", json={**SETUP, "password": "attacker pass", "org_name": "Evil"})
     assert r.status_code == 409
     monkeypatch.undo()
     assert auth.verify(conn, "correct horse")
-    assert conn.execute("SELECT value FROM settings WHERE key='church_name'").fetchone()[0] == "Test Church"
+    assert conn.execute("SELECT value FROM settings WHERE key='org_name'").fetchone()[0] == "Test Org"
 
 
 def test_create_admin_atomic_rollback(conn):

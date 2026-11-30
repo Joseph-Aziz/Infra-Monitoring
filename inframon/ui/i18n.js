@@ -1,14 +1,14 @@
 // Two dictionaries with identical keys (tests/test_ui.py checks this). Values are plain text.
 const I18N = {
   ar: {
-    appName: "مراقب الكنيسة",
+    appName: "مراقب البنية التحتية",
     langSwitch: "English",
     logout: "تسجيل الخروج",
     loading: "جارٍ التحميل...",
     httpNotice: "هذه الصفحة غير مشفرة. سجّل الدخول عبر الرابط الآمن:",
     setupTitle: "الإعداد الأول",
     setupIntro: "أنشئ كلمة مرور المدير لهذه اللوحة.",
-    churchName: "اسم الكنيسة",
+    orgName: "اسم المؤسسة",
     password: "كلمة المرور",
     passwordHint: "10 أحرف على الأقل",
     language: "اللغة",
@@ -202,14 +202,14 @@ const I18N = {
     subContainers: "حاويات دوكر"
   },
   en: {
-    appName: "Church Monitor",
+    appName: "Infra Monitor",
     langSwitch: "العربية",
     logout: "Log out",
     loading: "Loading...",
     httpNotice: "This page is not encrypted. Log in through the secure address:",
     setupTitle: "First-time setup",
     setupIntro: "Create the admin password for this dashboard.",
-    churchName: "Church name",
+    orgName: "Organization name",
     password: "Password",
     passwordHint: "At least 10 characters",
     language: "Language",

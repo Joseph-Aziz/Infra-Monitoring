@@ -39,7 +39,7 @@ def ensure_tls(dir: Path) -> str:
         return _fingerprint(x509.load_pem_x509_certificate(cert_path.read_bytes()))
 
     key = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Church Monitor")])
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Infra Monitor")])
     now = datetime.datetime.now(datetime.timezone.utc)
     cert = (
         x509.CertificateBuilder()
@@ -79,7 +79,7 @@ def ensure_ssh_key(dir: Path) -> str:
         for p in (priv, pub):
             p.unlink(missing_ok=True)
         subprocess.run(
-            ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "churchmon-dashboard",
+            ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "inframon-dashboard",
              "-f", str(priv)],
             check=True, capture_output=True,
         )

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Church Monitor installer: checks Docker, writes ~/church-monitor/docker-compose.yml, starts it.
+# Infra Monitor installer: checks Docker, writes ~/infra-monitor/docker-compose.yml, starts it.
 set -euo pipefail
 
-IMAGE="${CHURCHMON_IMAGE:-ghcr.io/joseph-aziz/church-monitor:latest}"
-DIR="${CHURCHMON_DIR:-$HOME/church-monitor}"
+IMAGE="${INFRAMON_IMAGE:-ghcr.io/joseph-aziz/infra-monitor:latest}"
+DIR="${INFRAMON_DIR:-$HOME/infra-monitor}"
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "Docker is not installed. Install it first: https://docs.docker.com/engine/install/" >&2
@@ -40,6 +40,6 @@ docker compose up -d
 ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") { print $(i+1); exit }}')"
 [ -n "$ip" ] || ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
 echo
-echo "Church Monitor is starting."
+echo "Infra Monitor is starting."
 echo "Open https://${ip:-<this-machine-ip>}:8443 and complete the setup."
 echo "Your browser will warn about the self-signed certificate; that is expected."

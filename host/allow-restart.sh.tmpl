@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Church Monitor: change which services the dashboard may restart on this server.
-# Only the named lines of /etc/churchmon/units are edited.
+# Infra Monitor: change which services the dashboard may restart on this server.
+# Only the named lines of /etc/inframon/units are edited.
 set -euo pipefail
 
 BASE_URL='{BASE_URL}'
 CODE='{CODE}'
 CERT_SHA256='{CERT_SHA256}'
-CONF=/etc/churchmon/units
+CONF=/etc/inframon/units
 
-die() { echo "churchmon: $*" >&2; exit 1; }
+die() { echo "inframon: $*" >&2; exit 1; }
 
 # BEGIN rewrite_units
 # rewrite_units CHANGES UNITS: print UNITS with +name / -name from CHANGES applied.
@@ -35,7 +35,7 @@ rewrite_units() {
 for tool in curl openssl sha256sum awk; do
   command -v "$tool" >/dev/null 2>&1 || die "missing tool: $tool"
 done
-[ -r "$CONF" ] || die "this server is not set up for Church Monitor"
+[ -r "$CONF" ] || die "this server is not set up for Infra Monitor"
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT

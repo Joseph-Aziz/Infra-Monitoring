@@ -5,10 +5,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from churchmon import api, app as appmod, auth, checks, db, join
+from inframon import api, app as appmod, auth, checks, db, join
 
 HK = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIhostkeyhostkeyhostkeyhostkeyhostkey00"
-PUB = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItestkeytestkeytestkeytestkeytestkeytest churchmon-dashboard"
+PUB = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItestkeytestkeytestkeytestkeytestkeytest inframon-dashboard"
 LIST_OUT = "nginx systemd nginx restart\ndb docker db\n"
 
 
@@ -30,7 +30,7 @@ def client(app):
 
 @pytest.fixture
 def admin(client):
-    assert client.post("/api/setup", json={"church_name": "X", "password": "correct horse"}).status_code == 200
+    assert client.post("/api/setup", json={"org_name": "X", "password": "correct horse"}).status_code == 200
     return client
 
 
@@ -67,7 +67,7 @@ def test_get_conn_requires_db_path():
     app = FastAPI()
     app.include_router(auth.router)
     c = TestClient(app, base_url="https://testserver", raise_server_exceptions=True)
-    c.cookies.set("cm_csrf", "t")
+    c.cookies.set("im_csrf", "t")
     c.headers["X-CSRF"] = "t"
     with pytest.raises(RuntimeError, match="db_path"):
         c.post("/api/login", json={"password": "x"})
@@ -283,7 +283,7 @@ def test_csrf_reports_setup_needed(client):
     d = client.get("/api/csrf").json()
     assert d["setup_needed"] is True
     client.headers["X-CSRF"] = d["csrf"]
-    assert client.post("/api/setup", json={"church_name": "X", "password": "correct horse"}).status_code == 200
+    assert client.post("/api/setup", json={"org_name": "X", "password": "correct horse"}).status_code == 200
     plain = TestClient(client.app, base_url="http://testserver")
     assert plain.get("/api/csrf").json()["setup_needed"] is False
 
@@ -333,7 +333,7 @@ def test_put_groups_partial_and_audited(admin, conn):
 
 def test_forwarded_proto_cannot_fake_https(app):
     plain = TestClient(app, base_url="http://testserver", headers={"X-Forwarded-Proto": "https", "X-CSRF": "a"})
-    plain.cookies.set("cm_csrf", "a")
+    plain.cookies.set("im_csrf", "a")
     assert plain.post("/api/login", json={"password": "x"}).status_code == 404
     assert plain.get("/join/abcdefghijklmnopqrstuvwx/script").status_code == 404
 
@@ -377,7 +377,7 @@ def test_review_server_validation_and_dismiss(admin, conn, server):
 
 def test_reviewed_migration_marks_existing_servers(tmp_path):
     import sqlite3
-    from churchmon import db
+    from inframon import db
     path = str(tmp_path / "old.db")
     raw = sqlite3.connect(path)
     raw.execute("CREATE TABLE servers (id INTEGER PRIMARY KEY, name TEXT NOT NULL, ip TEXT, host_key TEXT, created_at TEXT)")

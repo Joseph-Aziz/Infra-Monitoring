@@ -1,4 +1,5 @@
-"""SQLite storage for Church Monitor."""
+"""SQLite storage for Infra Monitor."""
+import os
 import sqlite3
 
 SCHEMA = """
@@ -98,8 +99,22 @@ _STARTER_GROUPS = [
 ]
 
 
+def db_path_for(data_dir) -> str:
+    """inframon.db inside data_dir. A data volume from before the rename holds the old file
+    name; it is renamed (with its WAL side files) on first start."""
+    d = os.fspath(data_dir)
+    new, old = os.path.join(d, "inframon.db"), os.path.join(d, "churchmon.db")
+    if not os.path.exists(new) and os.path.exists(old):
+        for suffix in ("", "-wal", "-shm"):
+            if os.path.exists(old + suffix):
+                os.replace(old + suffix, new + suffix)
+    return new
+
+
 def _migrate(conn: sqlite3.Connection) -> None:
     """Add columns introduced after first release to existing databases."""
+    conn.execute("UPDATE settings SET key='org_name' WHERE key='church_name' "
+                 "AND NOT EXISTS (SELECT 1 FROM settings WHERE key='org_name')")
     cols = {r[1] for r in conn.execute("PRAGMA table_info(join_codes)")}
     for col in ("changes", "base_url"):
         if col not in cols:

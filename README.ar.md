@@ -1,6 +1,6 @@
-# مراقب الكنيسة
+# مراقب البنية التحتية
 
-لوحة صغيرة تعرض بلغة بسيطة ما إذا كانت الأنظمة التي تعتمد عليها الكنيسة (الموقع، نظام الأعضاء،
+لوحة صغيرة تعرض بلغة بسيطة ما إذا كانت الأنظمة التي تعتمد عليها المؤسسة (الموقع، نظام الأعضاء،
 قاعدة البيانات، الرسائل، النسخ الاحتياطي، الخوادم) تعمل أم لا. ويمكنها أيضاً إعادة تشغيل الخدمات
 التي تسمح بها صراحةً. تدعم العربية والإنجليزية.
 
@@ -9,17 +9,17 @@
 تحتاج إلى جهاز لينكس عليه Docker وإضافة Docker Compose.
 
 ```
-curl -fsSL https://raw.githubusercontent.com/joseph-aziz/church-monitor/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/joseph-aziz/infra-monitor/main/install.sh | bash
 ```
 
-يكتب السكربت الملف `~/church-monitor/docker-compose.yml` ويشغّل الحاوية ويطبع العنوان
-`https://<lan-ip>:8443`. افتحه وأكمل معالج الإعداد (اسم الكنيسة وكلمة مرور المدير).
+يكتب السكربت الملف `~/infra-monitor/docker-compose.yml` ويشغّل الحاوية ويطبع العنوان
+`https://<lan-ip>:8443`. افتحه وأكمل معالج الإعداد (اسم المؤسسة وكلمة مرور المدير).
 سيحذّر المتصفح من الشهادة الموقّعة ذاتياً، وهذا متوقع في أول زيارة.
 
-البيانات في المجلد `~/church-monitor/data`، والنسخ الاحتياطي يكون بنسخ هذا المجلد. للترقية:
+البيانات في المجلد `~/infra-monitor/data`، والنسخ الاحتياطي يكون بنسخ هذا المجلد. للترقية:
 
 ```
-cd ~/church-monitor && docker compose pull && docker compose up -d
+cd ~/infra-monitor && docker compose pull && docker compose up -d
 ```
 
 ## المنافذ
@@ -41,7 +41,7 @@ cd ~/church-monitor && docker compose pull && docker compose up -d
 ## إضافة خادم
 
 من اللوحة اختر «إضافة خادم» وأدخل اسماً، ثم الصق الأمر الظاهر في طرفية ذلك الخادم. يلزم لينكس
-مع systemd وbash. ينشئ الأمر مستخدماً مقفلاً باسم `churchmon` لا يستطيع مفتاحه إلا تشغيل أداة
+مع systemd وbash. ينشئ الأمر مستخدماً مقفلاً باسم `inframon` لا يستطيع مفتاحه إلا تشغيل أداة
 الحالة وإعادة التشغيل، ثم يعرض ما يعمل على الخادم لتختار ما تريد مراقبته.
 
 السماح بإعادة تشغيل خدمة يعطيك أمراً قصيراً ثانياً تلصقه على ذلك الخادم، فالصلاحية تبقى على
@@ -53,7 +53,7 @@ cd ~/church-monitor && docker compose pull && docker compose up -d
 على جهاز اللوحة:
 
 ```
-cd ~/church-monitor && docker compose exec app python -m churchmon.cli reset-admin
+cd ~/infra-monitor && docker compose exec app python -m inframon.cli reset-admin
 ```
 
 ## الرخصة

@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from churchmon import app as appmod, auth, checks
+from inframon import app as appmod, auth, checks
 
 UI = Path(appmod.__file__).parent / "ui"
 BANNED = ["uae" + "coptics", "shab" + "abdb", "192." + "168.", "st" + "antony", "Whats" + "App"]
@@ -20,7 +20,7 @@ def app(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("scheme", ["https", "http"])
-def test_ui_served_and_no_church_strings(app, scheme):
+def test_ui_served_and_no_org_strings(app, scheme):
     c = TestClient(app, base_url=f"{scheme}://testserver")
     r = c.get("/")
     assert r.status_code == 200 and "text/html" in r.headers["content-type"]

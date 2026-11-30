@@ -1,7 +1,7 @@
 import pytest
 
-from churchmon import db
-from churchmon.classify import suggest_group
+from inframon import db
+from inframon.classify import suggest_group
 
 
 @pytest.fixture

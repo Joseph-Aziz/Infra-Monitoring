@@ -30,7 +30,7 @@ def _metrics_env(env, proc):
     bindir = Path(env[0]["PATH"].split(os.pathsep)[0])
     _stub(bindir, "nproc", "echo 4\n")
     _stub(bindir, "df", DF)
-    return with_env(env, CHURCHMON_PROC=str(proc), CHURCHMON_CPU_INTERVAL="0")
+    return with_env(env, INFRAMON_PROC=str(proc), INFRAMON_CPU_INTERVAL="0")
 
 
 def test_metrics_output_and_no_sudo(env, tmp_path):

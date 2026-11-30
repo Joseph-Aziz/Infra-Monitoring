@@ -1,8 +1,8 @@
 "use strict";
-// Church Monitor page. All server data is written with textContent (never as markup).
+// Infra Monitor page. All server data is written with textContent (never as markup).
 
 let lang = "en";
-try { lang = localStorage.getItem("cm_lang") || (navigator.language || "en").slice(0, 2); } catch (e) { /* storage blocked */ }
+try { lang = localStorage.getItem("im_lang") || (navigator.language || "en").slice(0, 2); } catch (e) { /* storage blocked */ }
 if (!I18N[lang]) lang = "en";
 
 let csrf = "";
@@ -41,7 +41,7 @@ function applyLang() {
 
 function storeLang(l) {
   lang = l;
-  try { localStorage.setItem("cm_lang", l); } catch (e) { /* ignore */ }
+  try { localStorage.setItem("im_lang", l); } catch (e) { /* ignore */ }
   applyLang();
 }
 
@@ -268,12 +268,12 @@ function pageSetup(main) {
   const err = h("p", { class: "err" });
   main.replaceChildren(h("div", { class: "box" },
     h("h2", { text: t("setupTitle") }), h("p", { text: t("setupIntro") }),
-    field("churchName", name), field("password", pw), h("p", { class: "muted", text: t("passwordHint") }),
+    field("orgName", name), field("password", pw), h("p", { class: "muted", text: t("passwordHint") }),
     field("language", sel), err,
     h("button", { class: "btn", text: t("createAdmin"), onclick: async () => {
       err.textContent = "";
       try {
-        await api("POST", "/api/setup", { church_name: name.value, password: pw.value, lang: sel.value });
+        await api("POST", "/api/setup", { org_name: name.value, password: pw.value, lang: sel.value });
         storeLang(sel.value);
         await boot();
       } catch (e) {

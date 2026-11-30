@@ -9,7 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from churchmon import api, auth, bootstrap, checks, db, join, poller
+from inframon import api, auth, bootstrap, checks, db, join, poller
 
 POLL_INTERVAL = 60
 
@@ -31,7 +31,7 @@ def create_app(data_dir: Path, poll: bool = True) -> FastAPI:
     data_dir = Path(data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
     checks.DATA_DIR = str(data_dir)  # ssh_ctl finds the dashboard key here
-    db_path = str(data_dir / "churchmon.db")
+    db_path = db.db_path_for(data_dir)
     conn = db.connect(db_path)  # init: WAL, schema, migrations
     try:
         db.seed_groups(conn)
@@ -58,7 +58,7 @@ def create_app(data_dir: Path, poll: bool = True) -> FastAPI:
             if thread:
                 thread.join(timeout=5)
 
-    app = FastAPI(title="Church Monitor", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="Infra Monitor", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.db_path = db_path
     app.state.data_dir = str(data_dir)
 
@@ -117,7 +117,7 @@ async def _serve(app: FastAPI, data_dir: Path) -> None:
 
 
 def main() -> None:
-    data_dir = Path(os.environ.get("CHURCHMON_DATA", "/data"))
+    data_dir = Path(os.environ.get("INFRAMON_DATA", "/data"))
     asyncio.run(_serve(create_app(data_dir), data_dir))
 
 

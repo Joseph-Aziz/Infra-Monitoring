@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 BASH = shutil.which("bash")
-SCRIPT = Path(__file__).resolve().parent.parent / "host" / "churchmon-ctl"
+SCRIPT = Path(__file__).resolve().parent.parent / "host" / "inframon-ctl"
 
 pytestmark = pytest.mark.skipif(BASH is None, reason="bash not available")
 
@@ -48,7 +48,7 @@ def env(tmp_path):
     log = tmp_path / "stub.log"
     e = dict(os.environ)
     e["PATH"] = str(bindir) + os.pathsep + e["PATH"]
-    e["CHURCHMON_UNITS"] = str(units)
+    e["INFRAMON_UNITS"] = str(units)
     e["STUB_LOG"] = str(log)
     return e, log
 

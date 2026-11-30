@@ -10,9 +10,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from churchmon import auth, db, join
+from inframon import auth, db, join
 
-PUB = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItestkeytestkeytestkeytestkeytestkeytest churchmon-dashboard"
+PUB = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItestkeytestkeytestkeytestkeytestkeytest inframon-dashboard"
 FP = "ab" * 32
 HK = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIhostkeyhostkeyhostkeyhostkeyhostkey00"
 BASE = "https://dash.example.test:8443"
@@ -40,7 +40,7 @@ def client(seeded, tmp_path):
 
 def admin_login(client):
     client.headers["X-CSRF"] = client.get("/api/csrf").json()["csrf"]
-    r = client.post("/api/setup", json={"church_name": "X", "password": "correct horse"})
+    r = client.post("/api/setup", json={"org_name": "X", "password": "correct horse"})
     assert r.status_code == 200
 
 
@@ -79,7 +79,7 @@ def test_command_checksum_matches_script(client, seeded):
     assert sha == hashlib.sha256(script).hexdigest()
     assert cmd == (f"curl -fsSLk {BASE}/join/{code}/script -o join.sh && "
                    f'echo "{sha}  join.sh" | sha256sum -c && sudo bash join.sh')
-    for token in (PUB.encode(), FP.encode(), code.encode(), b"churchmon-ctl"):
+    for token in (PUB.encode(), FP.encode(), code.encode(), b"inframon-ctl"):
         assert token in script
     assert b"{CODE}" not in script and b"{WRAPPER}" not in script
     # what the server serves is byte-identical to what was checksummed

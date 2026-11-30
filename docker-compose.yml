@@ -1,6 +1,6 @@
 services:
   app:
-    image: ${CHURCHMON_IMAGE:-ghcr.io/joseph-aziz/church-monitor:latest}
+    image: ${INFRAMON_IMAGE:-ghcr.io/joseph-aziz/infra-monitor:latest}
     build: .
     restart: unless-stopped
     ports:

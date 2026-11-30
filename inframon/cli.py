@@ -1,9 +1,9 @@
-"""Admin recovery: python -m churchmon.cli reset-admin"""
+"""Admin recovery: python -m inframon.cli reset-admin"""
 import getpass
 import os
 import sys
 
-from churchmon import auth, db
+from inframon import auth, db
 
 
 def reset_admin(conn, read=getpass.getpass) -> int:
@@ -23,9 +23,9 @@ def reset_admin(conn, read=getpass.getpass) -> int:
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv != ["reset-admin"]:
-        print("usage: python -m churchmon.cli reset-admin", file=sys.stderr)
+        print("usage: python -m inframon.cli reset-admin", file=sys.stderr)
         return 2
-    path = os.environ.get("CHURCHMON_DB", "/data/churchmon.db")
+    path = os.environ.get("INFRAMON_DB") or db.db_path_for(os.environ.get("INFRAMON_DATA", "/data"))
     return reset_admin(db.connect(path))
 
 

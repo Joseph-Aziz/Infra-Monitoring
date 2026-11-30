@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from churchmon import checks, db, metrics, poller
+from inframon import checks, db, metrics, poller
 
 
 class _H(BaseHTTPRequestHandler):
