@@ -100,7 +100,8 @@ def _uninstall_command() -> str:
 @router.get("/status")
 def get_status(conn: sqlite3.Connection = Depends(get_conn)):
     st = poller.status(conn)
-    servers = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM servers")}
+    srows = conn.execute("SELECT id, name, ip FROM servers").fetchall()
+    servers = {r["id"]: r["name"] for r in srows}
     cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime(TS_FMT)
     hist: dict[int, list] = {}
     for r in conn.execute("SELECT service_id, ts, ok FROM results WHERE ts >= ? ORDER BY ts, rowid", (cutoff,)):
@@ -121,7 +122,7 @@ def get_status(conn: sqlite3.Connection = Depends(get_conn)):
                "state": st["groups"].get(g["name"], "empty")}
               for g in conn.execute("SELECT * FROM groups ORDER BY ord, id")]
     return {"groups": groups, "services": services,
-            "servers": [{"id": i, "name": n} for i, n in servers.items()]}
+            "servers": [{"id": r["id"], "name": r["name"], "host": r["ip"]} for r in srows]}
 
 
 # ---- servers --------------------------------------------------------------

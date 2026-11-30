@@ -544,14 +544,14 @@ async function pageServers(main) {
   if (!st.servers.length) { main.append(h("p", { class: "muted", text: t("noServers") })); return; }
   const rows = st.servers.map((sv) => {
     const x = serverStats(st, sv);
-    return h("tr", {}, h("td", {}, h("b", { text: sv.name })), h("td", { text: String(x.total) }),
+    return h("tr", {}, h("td", {}, h("b", { text: sv.name })), h("td", { text: sv.host || "" }), h("td", { text: String(x.total) }),
       h("td", { text: String(x.up) }), h("td", { text: String(x.down) }),
       h("td", {}, pill(x.cls, t(x.key))),
       h("td", {}, h("button", { class: "btn secondary small", text: t("open"), onclick: () => go("server", sv.id) })));
   });
   main.append(h("div", { class: "card" }, h("div", { class: "tablewrap" }, h("table", {},
     h("thead", {}, h("tr", {},
-      ["colServer", "services", "colUp", "colDown", "colStatus", "colActions"].map((k) => h("th", { text: t(k) })))),
+      ["colServer", "colHost", "services", "colUp", "colDown", "colStatus", "colActions"].map((k) => h("th", { text: t(k) })))),
     h("tbody", {}, rows)))));
 }
 
@@ -659,17 +659,26 @@ function waitForReport(serverId) {
     for (const [kind, key] of heads) {
       const list = found.filter((s) => s.kind === kind);
       if (!list.length) continue;
-      box.append(h("h4", { i18n: key }));
+      const boxes = [];
+      box.append(h("div", { class: "head" }, h("h4", { i18n: key }),
+        h("button", { class: "btn secondary small", i18n: "watchAll", onclick: () => {
+          for (const c of boxes) if (!c.checked) { c.checked = true; c.dispatchEvent(new Event("change")); }
+        } })));
       for (const s of list) {
+        const watch = h("input", { type: "checkbox", "aria-label": t("watch") + " " + s.name });
         const pick = h("select", { "aria-label": s.name });
-        pick.append(h("option", { value: "", i18n: "dontWatch" }));
         for (const g of groups) pick.append(h("option", { value: g.name, text: g.name }));
-        pick.value = "";
-        pick.addEventListener("change", () => guard(async () => {
-          await api("PATCH", "/api/services/" + s.id, pick.value ? { monitored: true, grp: pick.value } : { monitored: false });
+        pick.value = groups.some((g) => g.name === s.grp) ? s.grp : (groups[0] ? groups[0].name : "");
+        boxes.push(watch);
+        watch.addEventListener("change", () => guard(async () => {
+          await api("PATCH", "/api/services/" + s.id, watch.checked ? { monitored: true, grp: pick.value } : { monitored: false });
           toast(t("saved"));
         }));
-        box.append(h("label", {}, h("span", { text: s.name + " " }), pick));
+        pick.addEventListener("change", () => guard(async () => {
+          await api("PATCH", "/api/services/" + s.id, { grp: pick.value });
+          toast(t("saved"));
+        }));
+        box.append(h("label", {}, watch, h("span", { text: " " + s.name + " " }), pick));
       }
     }
     box.append(h("button", { class: "btn", i18n: "finish", onclick: () => go("overview") }));

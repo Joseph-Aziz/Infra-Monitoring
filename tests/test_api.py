@@ -272,7 +272,8 @@ def test_status_history_and_servers(admin, conn, server):
     hist = {s["name"]: s for s in r["services"]}["nginx"]["history"]
     assert [h["ok"] for h in hist] == [False, True] and set(hist[0]) == {"ts", "ok"}
     assert {s["name"]: s for s in r["services"]}["db"]["history"] == []
-    assert {"id": empty, "name": "fresh"} in r["servers"] and len(r["servers"]) == 2
+    assert {"id": empty, "name": "fresh", "host": None} in r["servers"] and len(r["servers"]) == 2
+    assert {x["name"]: x for x in r["servers"]}["web1"]["host"] == "192.0.2.10"
 
 
 def test_csrf_reports_setup_needed(client):

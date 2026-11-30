@@ -99,10 +99,11 @@ def test_overview_has_not_sorted_card_and_picker_uses_groups():
     assert 't("notSorted")' in body and "st.groups.some" in body and "servicesTable(st.services, st.groups, refresh)" in body
     assert "serviceRow(s, groups, refresh)" in js.split("function servicesTable")[1].split("function bar")[0]
     wait = js.split("function waitForReport")[1].split("// ---- add check")[0]
-    assert "dontWatch" in wait and "monitored: true, grp: pick.value" in wait and "monitored: false" in wait
-    assert 'type: "checkbox"' not in wait
+    assert "dontWatch" not in wait and "monitored: true, grp: pick.value" in wait and "monitored: false" in wait
+    assert 'type: "checkbox"' in wait and "s.grp" in wait and '"watchAll"' in wait and "{ grp: pick.value }" in wait
+    assert '"colHost"' in js.split("async function pageServers")[1].split("async function doRejoin")[0]
     en = _dict_keys("en")
-    assert {"dontWatch", "notSorted", "kindHeadSystemd", "kindHeadDocker", "kindHeadPorts"} <= en
+    assert {"watch", "watchAll", "colHost", "notSorted", "kindHeadSystemd", "kindHeadDocker", "kindHeadPorts"} <= en
 
 
 def test_light_theme_and_dashboard_structure():
