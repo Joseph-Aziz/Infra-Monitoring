@@ -91,3 +91,14 @@ def test_boot_short_circuits_on_http_before_api_call():
     guard = body.index('location.protocol === "http:"')
     assert guard < body.index('api("GET", "/api/status")')
     assert "httpNotice()" in body[guard:body.index('api("GET"')] and "return" in body[guard:body.index('api("GET"')]
+
+
+def test_overview_has_not_sorted_card_and_picker_uses_groups():
+    js = (UI / "app.js").read_text(encoding="utf-8")
+    body = js.split("function overviewBody")[1].split("// ---- servers")[0]
+    assert 't("notSorted")' in body and "st.groups.some" in body and "serviceRow(s, st.groups, refresh)" in body
+    wait = js.split("function waitForReport")[1].split("// ---- add check")[0]
+    assert "dontWatch" in wait and "monitored: true, grp: pick.value" in wait and "monitored: false" in wait
+    assert 'type: "checkbox"' not in wait
+    en = _dict_keys("en")
+    assert {"dontWatch", "notSorted", "kindHeadSystemd", "kindHeadDocker", "kindHeadPorts"} <= en

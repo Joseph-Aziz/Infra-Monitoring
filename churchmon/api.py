@@ -252,6 +252,11 @@ def patch_service(service_id: int, body: ServicePatch, conn: sqlite3.Connection 
             raise HTTPException(422, "Unknown group")
         sets.append("grp = ?")
         args.append(body.grp)
+    elif svc["grp"] is None and (body.monitored if body.monitored is not None else svc["monitored"]):
+        first = conn.execute("SELECT name FROM groups ORDER BY ord, id LIMIT 1").fetchone()
+        if first:  # a watched service must belong to a group or it never shows on the overview
+            sets.append("grp = ?")
+            args.append(first["name"])
     if body.name is not None:
         name = body.name.strip()
         if not name:

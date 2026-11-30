@@ -159,6 +159,23 @@ def test_patch_service(admin, conn, server):
     assert admin.patch("/api/services/9999", json={"monitored": True}).status_code == 404
 
 
+def test_patch_monitored_without_group_gets_first_group(admin, conn, server):
+    n = svc_id(conn, "nginx")
+    conn.execute("UPDATE services SET grp = NULL, monitored = 0 WHERE id = ?", (n,))
+    conn.commit()
+    first = conn.execute("SELECT name FROM groups ORDER BY ord, id LIMIT 1").fetchone()[0]
+    assert admin.patch(f"/api/services/{n}", json={"monitored": True}).status_code == 200
+    row = conn.execute("SELECT monitored, grp FROM services WHERE id = ?", (n,)).fetchone()
+    assert tuple(row) == (1, first)
+    # an explicit group is respected; unmonitoring leaves a NULL group alone
+    conn.execute("UPDATE services SET grp = NULL WHERE id = ?", (n,))
+    conn.commit()
+    assert admin.patch(f"/api/services/{n}", json={"monitored": False}).status_code == 200
+    assert conn.execute("SELECT grp FROM services WHERE id = ?", (n,)).fetchone()[0] is None
+    assert admin.patch(f"/api/services/{n}", json={"monitored": True, "grp": "Servers"}).status_code == 200
+    assert conn.execute("SELECT grp FROM services WHERE id = ?", (n,)).fetchone()[0] == "Servers"
+
+
 def test_allow_restart_command(admin, conn, server):
     n = svc_id(conn, "nginx")
     r = admin.post(f"/api/servers/{server}/allow-restart", json={"service_ids": [n]})

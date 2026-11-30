@@ -406,6 +406,12 @@ function overviewBody(st, refresh) {
     for (const s of members) card.append(serviceRow(s, st.groups, refresh));
     grid.append(card);
   }
+  const loose = st.services.filter((s) => s.monitored && !st.groups.some((g) => g.name === s.grp));
+  if (loose.length) {
+    const card = h("div", { class: "gcard unk" }, h("div", { class: "gtop" }, h("h3", { text: t("notSorted") })));
+    for (const s of loose) card.append(serviceRow(s, st.groups, refresh));
+    grid.append(card);
+  }
   wrap.append(grid);
   return wrap;
 }
@@ -524,13 +530,24 @@ function waitForReport(serverId) {
     if (!found.length) return;
     stopTimer();
     box.replaceChildren(h("p", { i18n: "discovered" }));
-    for (const s of found) {
-      const cb = h("input", { type: "checkbox" });
-      cb.checked = s.monitored;
-      cb.addEventListener("change", () => guard(async () => {
-        await api("PATCH", "/api/services/" + s.id, { monitored: cb.checked }); toast(t("saved"));
-      }));
-      box.append(h("label", {}, h("span", {}, cb, " " + s.name + " (" + s.kind + ")")));
+    const groups = await guard(() => api("GET", "/api/groups"));
+    if (!groups) return;
+    const heads = [["systemd", "kindHeadSystemd"], ["docker", "kindHeadDocker"], ["tcp", "kindHeadPorts"]];
+    for (const [kind, key] of heads) {
+      const list = found.filter((s) => s.kind === kind);
+      if (!list.length) continue;
+      box.append(h("h4", { i18n: key }));
+      for (const s of list) {
+        const pick = h("select", { "aria-label": s.name });
+        pick.append(h("option", { value: "", i18n: "dontWatch" }));
+        for (const g of groups) pick.append(h("option", { value: g.name, text: g.name }));
+        pick.value = "";
+        pick.addEventListener("change", () => guard(async () => {
+          await api("PATCH", "/api/services/" + s.id, pick.value ? { monitored: true, grp: pick.value } : { monitored: false });
+          toast(t("saved"));
+        }));
+        box.append(h("label", {}, h("span", { text: s.name + " " }), pick));
+      }
     }
     box.append(h("button", { class: "btn", i18n: "finish", onclick: () => go("overview") }));
   };
