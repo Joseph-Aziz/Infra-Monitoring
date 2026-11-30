@@ -2,13 +2,8 @@
 # Church Monitor installer: checks Docker, writes ~/church-monitor/docker-compose.yml, starts it.
 set -euo pipefail
 
-IMAGE="${CHURCHMON_IMAGE:-ghcr.io/OWNER/church-monitor:latest}"
+IMAGE="${CHURCHMON_IMAGE:-ghcr.io/joseph-aziz/church-monitor:latest}"
 DIR="${CHURCHMON_DIR:-$HOME/church-monitor}"
-
-if [ -z "${CHURCHMON_IMAGE:-}" ] && [[ "$IMAGE" == */OWNER/* ]]; then
-  echo "The image owner is not set. Set CHURCHMON_IMAGE (for example ghcr.io/<owner>/church-monitor:latest) or edit OWNER in this script." >&2
-  exit 1
-fi
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "Docker is not installed. Install it first: https://docs.docker.com/engine/install/" >&2

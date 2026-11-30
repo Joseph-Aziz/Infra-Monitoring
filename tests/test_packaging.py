@@ -27,15 +27,6 @@ def _bash():
     return shutil.which("bash")
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="bash not available")
-def test_install_sh_refuses_placeholder_owner(tmp_path):
-    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
-    r = subprocess.run([_bash(), str(ROOT / "install.sh")], capture_output=True, text=True, env=env)
-    assert r.returncode != 0
-    assert "CHURCHMON_IMAGE" in r.stderr
-    assert not (tmp_path / "church-monitor").exists()  # exited before writing anything
-
-
 def test_install_sh_compose_heredoc_matches_compose_file():
     script = (ROOT / "install.sh").read_text()
     start = script.index("<<COMPOSE")

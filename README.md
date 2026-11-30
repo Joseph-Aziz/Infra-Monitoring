@@ -9,7 +9,7 @@ restart the services you explicitly allow. English and Arabic (RTL).
 You need a Linux machine with Docker and the Docker Compose plugin.
 
 ```
-curl -fsSL https://raw.githubusercontent.com/OWNER/church-monitor/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/joseph-aziz/church-monitor/main/install.sh | bash
 ```
 
 The script writes `~/church-monitor/docker-compose.yml`, starts the container and prints
@@ -74,12 +74,6 @@ cd ~/church-monitor && docker compose exec app python -m churchmon.cli reset-adm
 pip install -r requirements.txt
 pytest -q
 ```
-
-## Maintainers: before the first release
-
-`OWNER` in `install.sh`, `docker-compose.yml` and the READMEs is a placeholder for the GitHub
-account that publishes the image. Replace it everywhere before tagging. Until then `install.sh`
-refuses to run unless `CHURCHMON_IMAGE` is set.
 
 ## License
 

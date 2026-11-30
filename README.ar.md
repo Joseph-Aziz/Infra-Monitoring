@@ -9,7 +9,7 @@
 تحتاج إلى جهاز لينكس عليه Docker وإضافة Docker Compose.
 
 ```
-curl -fsSL https://raw.githubusercontent.com/OWNER/church-monitor/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/joseph-aziz/church-monitor/main/install.sh | bash
 ```
 
 يكتب السكربت الملف `~/church-monitor/docker-compose.yml` ويشغّل الحاوية ويطبع العنوان
@@ -55,11 +55,6 @@ cd ~/church-monitor && docker compose pull && docker compose up -d
 ```
 cd ~/church-monitor && docker compose exec app python -m churchmon.cli reset-admin
 ```
-
-## للمشرفين: قبل أول إصدار
-
-كلمة `OWNER` في `install.sh` و`docker-compose.yml` وملفات README هي بديل مؤقت لحساب GitHub الذي ينشر
-الصورة. استبدلها في كل مكان قبل وضع الوسم. إلى حينها يرفض `install.sh` العمل ما لم تُضبط `CHURCHMON_IMAGE`.
 
 ## الرخصة
 

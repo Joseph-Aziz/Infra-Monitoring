@@ -83,3 +83,11 @@ def test_ui_has_history_and_setup_flag():
     js = (UI / "app.js").read_text(encoding="utf-8")
     assert "setup_needed" in js and "s.history" in js and "/api/setup" not in js.split("function pageSetup")[0]
     assert re.search(r"function render\(\) \{\s*stopTimer\(\);", js)  # render() stops the refresh first
+
+
+def test_boot_short_circuits_on_http_before_api_call():
+    js = (UI / "app.js").read_text(encoding="utf-8")
+    body = js.split("async function boot()")[1].split("function renderAuth")[0]
+    guard = body.index('location.protocol === "http:"')
+    assert guard < body.index('api("GET", "/api/status")')
+    assert "httpNotice()" in body[guard:body.index('api("GET"')] and "return" in body[guard:body.index('api("GET"')]

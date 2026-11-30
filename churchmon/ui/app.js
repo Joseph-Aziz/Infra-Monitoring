@@ -225,6 +225,11 @@ let setupNeeded = false;
 async function boot() {
   applyLang();
   const main = $("main");
+  if (location.protocol === "http:") {
+    renderNav(false);
+    main.replaceChildren(h("div", { class: "box" }, httpNotice()));
+    return undefined;
+  }
   setupNeeded = false;
   await getCsrf().catch(() => {});
   try {
