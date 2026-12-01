@@ -91,6 +91,19 @@ def run_once(conn, now: datetime | None = None) -> None:
     conn.commit()
 
 
+def check_one(conn, svc, server, now: datetime | None = None) -> None:
+    """Re-check a single service right away (e.g. after a restart) and store the result."""
+    ts = _ts(now or datetime.now(timezone.utc))
+    ok, detail = _safe_check(svc, server)
+    conn.execute("INSERT INTO results(service_id, ts, ok, detail) VALUES (?, ?, ?, ?)",
+                 (svc["id"], ts, int(ok), detail))
+    if svc["kind"] == "docker" and server["ip"] and server["host_key"]:
+        info = _safe_docker(svc, server)
+        conn.execute("UPDATE services SET docker_info = ? WHERE id = ?",
+                     (json.dumps(info) if info else None, svc["id"]))
+    conn.commit()
+
+
 def loop(db_path: str, interval: int = 60, stop: threading.Event | None = None) -> None:
     """Blocking poll loop with its own connection. Run in a dedicated thread."""
     stop = stop or threading.Event()

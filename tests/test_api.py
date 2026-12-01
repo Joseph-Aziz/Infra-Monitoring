@@ -196,6 +196,15 @@ def fake_ctl(monkeypatch, list_rc=0, list_out=LIST_OUT, restart_rc=0, calls=None
             return list_out, "", list_rc
         return ("restarted" if restart_rc == 0 else "failed"), "", restart_rc
     monkeypatch.setattr(api, "ssh_ctl", fake)
+    monkeypatch.setattr(api.poller.checks, "run_check", lambda svc, server=None: (True, "active"))
+
+
+def test_restart_rechecks_service_immediately(admin, conn, server, monkeypatch):
+    fake_ctl(monkeypatch)
+    sid = svc_id(conn, "nginx")
+    assert admin.post(f"/api/restart/{sid}").status_code == 200
+    row = conn.execute("SELECT ok, detail FROM results WHERE service_id = ?", (sid,)).fetchone()
+    assert tuple(row) == (1, "active")
 
 
 def test_restart_refused_when_host_list_disallows(admin, conn, server, monkeypatch):

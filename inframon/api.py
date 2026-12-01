@@ -357,6 +357,11 @@ def restart(service_id: int, conn: sqlite3.Connection = Depends(get_conn)):
         audit(conn, "restart", target, f"failed_{rc}")
         _fail(rc)
     audit(conn, "restart", target, "ok")
+    if svc["monitored"]:
+        try:  # show the post-restart state now, not at the next cycle; best effort
+            poller.check_one(conn, svc, server)
+        except Exception:
+            poller.log.exception("post-restart check failed")
     return {"ok": True}
 
 
