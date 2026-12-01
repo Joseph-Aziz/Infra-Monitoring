@@ -4,6 +4,14 @@ A small dashboard that shows, in plain language, whether the systems your organi
 (website, members system, database, messaging, backups, servers) are working. It can also
 restart the services you explicitly allow. English and Arabic (RTL).
 
+## Screenshots
+
+![Dashboard](docs/screenshots/dashboard.png)
+
+| Server details | Docker container details |
+|---|---|
+| ![Server details](docs/screenshots/server-details.png) | ![Docker details](docs/screenshots/docker-details.png) |
+
 ## Install
 
 You need a Linux machine with Docker and the Docker Compose plugin.
