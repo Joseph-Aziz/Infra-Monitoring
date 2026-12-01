@@ -14,25 +14,31 @@ restart the services you explicitly allow. English and Arabic (RTL).
 
 ## Install
 
-You need a Linux machine with Docker and the Docker Compose plugin.
+1. **Prepare a Linux machine** with Docker and the Docker Compose plugin.
 
-```
-curl -fsSL https://raw.githubusercontent.com/Joseph-Aziz/Infra-Monitoring/master/install.sh | bash
-```
+2. **Run the installer:**
 
-If port 8443 or 8080 is already taken on the host, pick other host ports:
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/Joseph-Aziz/Infra-Monitoring/master/install.sh | bash
+   ```
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/Joseph-Aziz/Infra-Monitoring/master/install.sh | INFRAMON_HTTPS_PORT=18443 INFRAMON_HTTP_PORT=18080 bash
-```
+   If port 8443 or 8080 is already taken on the host, pick other host ports:
 
-The script writes `~/infra-monitor/docker-compose.yml`, starts the container and prints
-`https://<lan-ip>:8443`. Open it and complete the setup wizard (organization name and admin password).
-The browser will warn about the self-signed certificate; that is expected on first visit.
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/Joseph-Aziz/Infra-Monitoring/master/install.sh | INFRAMON_HTTPS_PORT=18443 INFRAMON_HTTP_PORT=18080 bash
+   ```
+
+   The script writes `~/infra-monitor/docker-compose.yml`, starts the container and prints the dashboard address.
+
+3. **Open `https://<lan-ip>:8443`** in a browser. It will warn about the self-signed certificate; that is expected on first visit.
+
+4. **Complete the setup wizard:** organization name and admin password.
+
+5. **Add your servers** (see [Adding a server](#adding-a-server)).
 
 Data lives in `~/infra-monitor/data`. Backup is copying that folder. To upgrade:
 
-```
+```bash
 cd ~/infra-monitor && docker compose pull && docker compose up -d
 ```
 

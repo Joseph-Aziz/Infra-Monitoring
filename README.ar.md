@@ -14,25 +14,31 @@
 
 ## التثبيت
 
-تحتاج إلى جهاز لينكس عليه Docker وإضافة Docker Compose.
+1. **جهّز جهاز لينكس** عليه Docker وإضافة Docker Compose.
 
-```
-curl -fsSL https://raw.githubusercontent.com/Joseph-Aziz/Infra-Monitoring/master/install.sh | bash
-```
+2. **شغّل سكربت التثبيت:**
 
-لو المنفذ 8443 أو 8080 مستخدم على الجهاز، اختر منافذ أخرى:
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/Joseph-Aziz/Infra-Monitoring/master/install.sh | bash
+   ```
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/Joseph-Aziz/Infra-Monitoring/master/install.sh | INFRAMON_HTTPS_PORT=18443 INFRAMON_HTTP_PORT=18080 bash
-```
+   لو المنفذ 8443 أو 8080 مستخدم على الجهاز، اختر منافذ أخرى:
 
-يكتب السكربت الملف `~/infra-monitor/docker-compose.yml` ويشغّل الحاوية ويطبع العنوان
-`https://<lan-ip>:8443`. افتحه وأكمل معالج الإعداد (اسم المؤسسة وكلمة مرور المدير).
-سيحذّر المتصفح من الشهادة الموقّعة ذاتياً، وهذا متوقع في أول زيارة.
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/Joseph-Aziz/Infra-Monitoring/master/install.sh | INFRAMON_HTTPS_PORT=18443 INFRAMON_HTTP_PORT=18080 bash
+   ```
+
+   يكتب السكربت الملف `~/infra-monitor/docker-compose.yml` ويشغّل الحاوية ويطبع عنوان اللوحة.
+
+3. **افتح `https://<lan-ip>:8443`** في المتصفح. سيحذّر من الشهادة الموقّعة ذاتياً، وهذا متوقع في أول زيارة.
+
+4. **أكمل معالج الإعداد:** اسم المؤسسة وكلمة مرور المدير.
+
+5. **أضف خوادمك** (راجع قسم [إضافة خادم](#إضافة-خادم)).
 
 البيانات في المجلد `~/infra-monitor/data`، والنسخ الاحتياطي يكون بنسخ هذا المجلد. للترقية:
 
-```
+```bash
 cd ~/infra-monitor && docker compose pull && docker compose up -d
 ```
 
